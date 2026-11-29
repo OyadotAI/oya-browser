@@ -1,22 +1,7 @@
 /** Explicit source executes only in the unprivileged page world, never the preload realm. */
 import { contextBridge } from 'electron';
 import { BROWSER_DEBUG as C } from '../shared/browser-debug.ts';
-/** This serialized callback rejects unsupported values at every JSON nesting level. */
-function debugJsonReplacer(_key: string, item: unknown): unknown {
-  if (['undefined', 'function', 'symbol', 'bigint'].includes(typeof item)) throw Error('Unsupported JSON value');
-  if (typeof item === 'number' && !Number.isFinite(item)) throw Error('Nonfinite JSON number');
-  if (item && typeof item === 'object' && 'nodeType' in item)
-    throw Error('DOM nodes are not JSON; return their properties');
-  if (item && typeof (item as Promise<unknown>).then === 'function')
-    throw Error('Promise results are unsupported; return synchronous JSON.');
-  return item;
-}
-/** This function and its callback are serialized into the page before invocation. */
-function serializeDebugValue(value: unknown, replacer: typeof debugJsonReplacer): string {
-  const text = JSON.stringify(value, replacer);
-  if (text === undefined) throw Error('Undefined is not a JSON result');
-  return text;
-}
+import { debugJsonReplacer, serializeDebugValue } from './debug-json.ts';
 /** Parse without running, then fence payload declarations and early returns inside their own function. */
 function debugEvaluationFunction(expression: unknown): () => string {
   if (
