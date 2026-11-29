@@ -11,6 +11,10 @@ name: Redeploy Prod (no new release)
 on:
   workflow_dispatch:
     inputs:
+      assistants_only:
+        description: 'Apply only the hosted Assistants setting to the running server'
+        type: boolean
+        default: false
       snapshot:
         description: 'DAYTONA_SNAPSHOT to deploy (blank = keep the one prod runs now)'
         required: false
@@ -26,6 +30,9 @@ permissions:
 jobs:
   redeploy:
     name: Re-apply secrets and restart
+    concurrency:
+      group: deploy-oya-browser
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     # Same gate as a release: prod waits for an approver set under Settings > Environments.
     environment:
@@ -59,6 +66,7 @@ jobs:
         use_dns_based_endpoint: true
 
     - name: Apply secrets
+      if: ${{ !inputs.assistants_only }}
       env:
         SNAPSHOT_INPUT: ${{ inputs.snapshot }}
         DAYTONA_API_KEY: ${{ secrets.DAYTONA_API_KEY }}
@@ -107,11 +115,21 @@ jobs:
           -n ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
 
     - name: Restart the server so it picks the secret up
+      if: ${{ !inputs.assistants_only }}
       run: |
         kubectl rollout restart deployment/server -n ${{ env.NAMESPACE }}
         kubectl rollout status deployment/server -n ${{ env.NAMESPACE }} --timeout=180s
 
     - name: Confirm what the server is now provisioning from
+      if: ${{ !inputs.assistants_only }}
       run: |
         kubectl get secret app-secrets -n ${{ env.NAMESPACE }} \
           -o jsonpath='{.data.DAYTONA_SNAPSHOT}' | base64 -d; echo
+
+    - name: Apply the production Assistants setting
+      if: inputs.assistants_only
+      run: |
+        kubectl patch deployment/server -n "$NAMESPACE" --type=strategic --patch-file k8s/overlays/prod/assistants.yaml
+        kubectl rollout status deployment/server -n "$NAMESPACE" --timeout=600s
+        code=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' https://oyabrowser.com/api/assistants)
+        test "$code" = 401
