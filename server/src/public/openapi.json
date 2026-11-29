@@ -1866,7 +1866,7 @@
     },
     "/api/control/sessions/{id}/input": {
       "post": {
-        "summary": "Send input using the caller\u2019s human control lease",
+        "summary": "Send input using the caller’s human control lease",
         "operationId": "postApiControlSessionsIdInput",
         "tags": [
           "Control"
@@ -3223,8 +3223,8 @@
         "tags": [
           "Playbooks"
         ],
-        "summary": "A free-text field written by the key's model: `{ question, task?, values? }` \u2192 `{ answer }`",
-        "description": "a free-text field written by the key's model: `{ question, task?, values? }` \u2192 `{ answer }`.",
+        "summary": "A free-text field written by the key's model: `{ question, task?, values? }` → `{ answer }`",
+        "description": "a free-text field written by the key's model: `{ question, task?, values? }` → `{ answer }`.",
         "requestBody": {
           "required": false,
           "content": {
@@ -4376,6 +4376,644 @@
         },
         "security": []
       }
+    },
+    "/api/assistants": {
+      "get": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "listAssistants",
+        "summary": "List project assistants",
+        "responses": {
+          "200": {
+            "description": "List project assistants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "assistants": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Assistant"
+                      }
+                    },
+                    "modelChoices": {
+                      "$ref": "#/components/schemas/AssistantModelCatalog"
+                    },
+                    "skills": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AssistantSkill"
+                      }
+                    },
+                    "calendarConfigured": {
+                      "type": "boolean"
+                    },
+                    "readOnly": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "createAssistant",
+        "summary": "Create an assistant",
+        "responses": {
+          "201": {
+            "description": "Create an assistant",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Assistant"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantDefinition"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistants/{id}": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "put": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "updateAssistant",
+        "summary": "Update the assistant definition and assignments",
+        "responses": {
+          "200": {
+            "description": "Update assistant instructions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Assistant"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantDefinition"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "deleteAssistant",
+        "summary": "Delete an assistant and its conversations",
+        "responses": {
+          "204": {
+            "description": "Delete an assistant and its conversations"
+          }
+        }
+      }
+    },
+    "/api/assistants/{id}/messages": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "sendAssistantMessage",
+        "summary": "Queue a contact message, reusing its ID on retry",
+        "responses": {
+          "202": {
+            "description": "Queue a contact message, reusing its ID on retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantMessage"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistants/{id}/test-messages": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "testAssistant",
+        "summary": "Queue a message for an isolated test contact",
+        "responses": {
+          "202": {
+            "description": "Queue a message for an isolated test contact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantMessage"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistants/{id}/messages/{message}": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "message",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "getAssistantMessage",
+        "summary": "Read a message and its saved reply",
+        "responses": {
+          "200": {
+            "description": "Read a message and its saved reply",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantMessage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistants/{id}/contacts/{contact}": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "contact",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "delete": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "forgetAssistantContact",
+        "summary": "Erase an SDK contact and their messages",
+        "responses": {
+          "204": {
+            "description": "Erase an SDK contact and their messages"
+          }
+        }
+      }
+    },
+    "/api/assistants/{id}/inbound": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "receiveAssistantWebhook",
+        "summary": "Queue a signed gateway message",
+        "responses": {
+          "202": {
+            "description": "Queue a signed gateway message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantInput"
+              }
+            }
+          }
+        },
+        "description": "Sign JSON.stringify([timestamp, assistantId, contact, messageId, text]) with HMAC-SHA256 under the assistant inbound key. Send the lowercase hex digest as Oya-Signature. Oya-Timestamp is the decimal Unix time in milliseconds, encoded as a string. Reuse messageId on retry.",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Oya-Signature",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Oya-Timestamp",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/assistants/{id}/inbound-key": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "rotateAssistantInboundKey",
+        "summary": "Rotate the inbound signing secret",
+        "responses": {
+          "200": {
+            "description": "Rotate the inbound signing secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "secret": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistants/{id}/whatsapp": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "connectAssistantWhatsApp",
+        "summary": "Pair an existing WhatsApp number using Linked devices",
+        "responses": {
+          "200": {
+            "description": "Pair an existing WhatsApp number using Linked devices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string"
+                    },
+                    "qr": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "assistantWhatsAppStatus",
+        "summary": "Read pairing state and QR payload",
+        "responses": {
+          "200": {
+            "description": "Read pairing state and QR payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "type": "string"
+                    },
+                    "qr": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "disconnectAssistantWhatsApp",
+        "summary": "Disconnect and erase WhatsApp device credentials",
+        "responses": {
+          "204": {
+            "description": "Disconnect and erase WhatsApp device credentials"
+          }
+        }
+      }
+    },
+    "/api/assistants/{id}/model": {
+      "patch": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "setAssistantModel",
+        "summary": "Change the model for future turns",
+        "responses": {
+          "200": {
+            "description": "Update assistant instructions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Assistant"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "model"
+                ],
+                "properties": {
+                  "model": {
+                    "$ref": "#/components/schemas/AssistantModel"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "/api/assistants/skills": {
+      "post": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "createAssistantSkill",
+        "summary": "Create reusable project instructions",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "instructions"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "instructions": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Saved project skill",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantSkill"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistants/calendar/connect/{token}": {
+      "get": {
+        "tags": [
+          "Assistants"
+        ],
+        "security": [],
+        "operationId": "showAssistantCalendarConsent",
+        "summary": "Open an expiring calendar consent invitation",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Open an expiring calendar consent invitation"
+          },
+          "400": {
+            "description": "Invalid or expired consent link"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Assistants"
+        ],
+        "security": [],
+        "operationId": "beginAssistantCalendarConsent",
+        "summary": "Continue to Composio to authorize a private calendar",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "303": {
+            "description": "Continue to Composio to authorize a private calendar"
+          },
+          "400": {
+            "description": "Invalid or expired consent link"
+          }
+        }
+      }
+    },
+    "/api/assistants/calendar/return/{token}": {
+      "get": {
+        "tags": [
+          "Assistants"
+        ],
+        "security": [],
+        "operationId": "confirmAssistantCalendarConsent",
+        "summary": "Show the one-time code for the original WhatsApp sender",
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Show the one-time code for the original WhatsApp sender"
+          },
+          "400": {
+            "description": "Invalid or expired consent link"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4743,6 +5381,241 @@
             "description": "Why it failed, at most 500 characters. Every value the run was given is blanked as [redacted]."
           }
         }
+      },
+      "Assistant": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "instructions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "model": {
+            "$ref": "#/components/schemas/AssistantModel"
+          },
+          "skillIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "plugins": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "public-web"
+              ]
+            }
+          },
+          "connections": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "googlecalendar"
+              ]
+            }
+          }
+        }
+      },
+      "AssistantDefinition": {
+        "type": "object",
+        "required": [
+          "name",
+          "instructions"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "model": {
+            "$ref": "#/components/schemas/AssistantModel"
+          },
+          "skillIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "plugins": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "public-web"
+              ]
+            }
+          },
+          "connections": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "googlecalendar"
+              ]
+            }
+          }
+        }
+      },
+      "AssistantInput": {
+        "type": "object",
+        "required": [
+          "messageId",
+          "contact",
+          "text"
+        ],
+        "properties": {
+          "messageId": {
+            "type": "string"
+          },
+          "contact": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        }
+      },
+      "AssistantMessage": {
+        "type": "object",
+        "required": [
+          "id",
+          "state",
+          "text"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "failed"
+            ]
+          },
+          "text": {
+            "type": "string"
+          },
+          "reply": {
+            "type": "string",
+            "nullable": true
+          },
+          "delivery": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "unknown",
+              "submitted"
+            ]
+          }
+        }
+      },
+      "AssistantModel": {
+        "type": "object",
+        "nullable": true,
+        "required": [
+          "provider",
+          "model"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          }
+        }
+      },
+      "AssistantModelOption": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true,
+            "description": "Reason this model cannot currently be pinned, or null when eligible."
+          }
+        }
+      },
+      "AssistantModelCatalog": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "defaultModel": {
+            "type": "string"
+          },
+          "canConfigure": {
+            "type": "boolean"
+          },
+          "models": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AssistantModelOption"
+            }
+          },
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "models": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AssistantModelOption"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "AssistantSkill": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "instructions"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "instructions": {
+            "type": "string"
+          }
+        }
       }
     },
     "responses": {
@@ -4828,6 +5701,10 @@
     {
       "name": "Runs",
       "description": "Background runs: submit, poll and answer."
+    },
+    {
+      "name": "Assistants",
+      "description": "Project-owned hosted text assistants on enabled deployments."
     }
   ]
 }

@@ -38,6 +38,9 @@ export const requestLlm = (): RequestLlm | undefined => asked.getStore();
 /** Runs `work` with `llm` as the request's model. */
 export const withLlm = <T>(llm: RequestLlm, work: () => T): T => asked.run(llm, work);
 
+/** Durable assistant jobs use the project's credential independently of the ingress request. */
+export const withoutRequestLlm = <T>(work: () => T): T => asked.exit(work);
+
 /** One header's value, trimmed; a value past the setting limit is refused as a paste gone wrong. */
 function header(headers: Record<string, unknown>, name: string): string | undefined {
   const value = typeof headers[name] === 'string' ? (headers[name] as string).trim() : '';

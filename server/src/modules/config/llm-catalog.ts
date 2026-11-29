@@ -27,6 +27,27 @@ const GEMINI = models([
   ['gemini-3.1-pro-preview', 'Gemini 3.1 Pro (preview)'],
 ]);
 
+/** Text chat presets listed by the Gemini Developer API; Vertex has its own deployment catalog. */
+const GEMINI_DEVELOPER = [
+  ...GEMINI,
+  ...models([
+    ['gemini-4-carbon', 'Gemini 4 Carbon'],
+    ['gemini-4-hydrogen', 'Gemini 4 Hydrogen'],
+    ['gemini-4-neon', 'Gemini 4 Neon'],
+    ['gemini-3.5-flash', 'Gemini 3.5 Flash'],
+    ['gemini-3.1-pro-preview-customtools', 'Gemini 3.1 Pro Preview Custom Tools'],
+    ['gemini-3.1-flash-lite', 'Gemini 3.1 Flash Lite'],
+    ['gemini-3.1-flash-lite-preview', 'Gemini 3.1 Flash Lite Preview'],
+    ['gemini-3-flash-preview', 'Gemini 3 Flash Preview'],
+    ['gemini-2.5-pro', 'Gemini 2.5 Pro'],
+    ['gemini-2.5-flash', 'Gemini 2.5 Flash'],
+    ['gemini-2.5-flash-lite', 'Gemini 2.5 Flash-Lite'],
+    ['gemini-pro-latest', 'Gemini Pro Latest'],
+    ['gemini-flash-latest', 'Gemini Flash Latest'],
+    ['gemini-flash-lite-latest', 'Gemini Flash-Lite Latest'],
+  ]),
+];
+
 /**
  * Each provider's endpoint, default model, how its key looks and where to get
  * one, and the models its picker offers (anything else is a custom model id).
@@ -71,7 +92,7 @@ export const LLM_DEFAULTS = {
     model: 'gemini-3.8-flash',
     hint: 'AIza...',
     keysUrl: 'https://aistudio.google.com/apikey',
-    models: GEMINI,
+    models: GEMINI_DEVELOPER,
   },
   // Gemini Enterprise (ex-Vertex AI) in express mode: a global endpoint with no project
   // or location, and an API key that only authenticates against native generateContent,

@@ -2,6 +2,7 @@
  * REST API: mounts the resource routers under /api.
  */
 
+import { assistants } from '../modules/assistants/index.ts';
 import { Router } from 'express';
 import { registry } from '../modules/browsers/registry.ts';
 import '../modules/browsers/live-view.ts';
@@ -131,6 +132,8 @@ router.use(runsRoutes);
 router.use(translateRoutes);
 /** Routines: the project's scheduled prompts, which its desktop apps run. */
 router.use(routinesRoutes);
+/** Managed assistants and their inbound messaging channels. */
+router.use(assistants);
 /** The shared browser pool and its cookies. */
 router.use(poolRoutes);
 /** The signed-in person's plan: see it, subscribe, manage it. */

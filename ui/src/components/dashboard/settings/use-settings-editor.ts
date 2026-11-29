@@ -35,9 +35,9 @@ function useSave(apiKey: string, draft: Record<string, string>, setError: (e: st
 }
 
 /** Everything the editor renders from. `close` is refused while saving. */
-export function useSettingsEditor(apiKey: string, onClose: () => void) {
+export function useSettingsEditor(apiKey: string, onClose: () => void, initialProvider?: string) {
   const load = useKeyConfig(apiKey);
-  const form = useDraft(load.config);
+  const form = useDraft(load.config, initialProvider);
   const choice = useModelChoice(load.config, form);
   const { saving, save } = useSave(apiKey, withModelPair(form.draft, choice), load.setError, onClose);
   const canSave = !!load.config && !blocked(form, choice) && !saving;

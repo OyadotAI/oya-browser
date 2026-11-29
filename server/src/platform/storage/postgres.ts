@@ -241,3 +241,42 @@ export class PostgresConnection implements Connection {
     await closePool(this.url);
   }
 }
+
+/** A dedicated session receives transient WhatsApp delivery wakes without occupying a shared query-pool slot. */
+export async function assistantListener(url: string, onDevice: (id: string) => void, lost: () => void) {
+  const client = new (await loadPg()).Client(poolOptions(url));
+  wireNotifications(client, onDevice, lost);
+  return subscribe(client);
+}
+/** Connect before handing the caller an active listener. */
+async function subscribe(client) {
+  try {
+    await client.connect();
+    await client.query('LISTEN oya_assistant_delivery');
+  } catch (e) {
+    await client.end().catch(() => {});
+    throw e;
+  }
+  return () => client.end().catch(() => {});
+}
+/** Ignore unrelated messages and let recovery replace a broken listener. */
+function wireNotifications(client, onDevice, lost) {
+  client.on('error', () => {
+    void client.end().catch(() => {});
+  });
+  client.once('end', lost);
+  client.on('notification', (msg) => {
+    if (assistantSignal(msg)) onDevice(msg.payload);
+  });
+}
+/** Only accept known event types carrying opaque IDs. */
+function assistantSignal(msg) {
+  return (
+    msg.channel === 'oya_assistant_delivery' && /^(?:[\da-f-]{36}|(?:composing|paused):[\da-f]{64})$/.test(msg.payload)
+  );
+}
+/** Fan out only an opaque assistant ID. The owner rechecks its leases before sending. */
+export async function signalAssistantDevice(url: string, id: string) {
+  const pool = await getPool(url);
+  await pool.query("SELECT pg_notify('oya_assistant_delivery', $1)", [id]);
+}

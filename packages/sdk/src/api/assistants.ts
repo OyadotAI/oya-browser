@@ -1,0 +1,107 @@
+/** Managed assistant definitions and durable conversational messages for a project's backend. */
+import { segment } from '../client.js';
+import type { HttpRef } from './shapes.js';
+
+/** Instructions and display name chosen by the builder. */
+export interface AssistantDefinition {
+  /** Project-owned skills to apply when replying. */ skillIds?: string[];
+  /** Enabled first-party plugins. */ plugins?: ('public-web')[];
+  /** Apps contacts may connect to their own account. */ connections?: ('googlecalendar')[];
+  /** Pin a supported project model or inherit the default. */
+  model?: { /** Provider identifier. */ provider:string; /** Model identifier. */ model:string } | null;
+  /** Public name for this assistant. */
+  name: string;
+  /** Builder's behavior and tone instructions. */
+  instructions: string;
+}
+/** Saved project-scoped assistant. */
+export interface Assistant extends AssistantDefinition {
+  /** Stable assistant identifier. */
+  id: string;
+}
+/** A durable receipt, including the saved reply after completion. */
+export interface AssistantMessage {
+  /** Server-generated ID for polling. */
+  id: string;
+  /** Current status of the turn. */
+  state: 'queued' | 'running' | 'completed' | 'failed';
+  /** Original message. */
+  text: string;
+  /** Saved response after completion. */
+  reply?: string | null;
+  /** WhatsApp transport status after a reply is saved. */
+  delivery?: 'queued' | 'unknown' | 'submitted';
+}
+/** Stable retry key and contact identity are supplied by the builder's backend. */
+export interface AssistantInput {
+  /** Unique per contact, reused on transport retry. */
+  messageId: string;
+  /** Contact identifier local to this assistant. */
+  contact: string;
+  /** Incoming text. */
+  text: string;
+}
+/** Encode untrusted IDs before building a URL. */
+const path = (id: string) => '/api/assistants/' + segment(id, 'assistant ID');
+/** A linked-device enrollment, including the current QR material when requested by an administrator. */
+export interface WhatsAppDevice {
+  /** Pairing or connection status. */
+  state: string;
+  /** Short-lived pairing material. */
+  qr: string | null;
+}
+/** Reusable instructions owned by a project. */
+export interface AssistantSkill {
+  /** Assignment identity. */ id: string;
+  /** Builder-selected name. */ name: string;
+  /** Private instructions. */ instructions: string;
+}
+/** List wrapper returned by the REST API. */
+interface AssistantList {
+  /** Available project skills. */ skills: AssistantSkill[];
+  /** Definitions visible to this project. */
+  assistants: Assistant[];
+}
+/** Connection administration requires the project administrator role. */
+const gateways = (http: HttpRef) => ({
+  /** Request device pairing. */
+  connectWhatsApp: (id: string) => http().request<WhatsAppDevice>('POST', path(id) + '/whatsapp'),
+  /** Read the currently active pairing code or connection status. */
+  whatsAppStatus: (id: string) => http().request<WhatsAppDevice>('GET', path(id) + '/whatsapp'),
+  /** Stop handling incoming messages and erase local WhatsApp credentials. */
+  disconnectWhatsApp: (id: string) => http().request<void>('DELETE', path(id) + '/whatsapp'),
+  /** Rotate the key accepted by the assistant webhook. */
+  rotateInboundKey: (id: string) =>
+    http().request<{ /** The integration signing secret. */ secret: string }>('POST', path(id) + '/inbound-key'),
+});
+/** Project credentials stay in the calling application. */
+export const assistantApi = (http: HttpRef) => ({
+  ...gateways(http),
+  /** List available reusable instructions. */
+  listSkills: async () => (await http().request<AssistantList>('GET','/api/assistants')).skills,
+  /** Save instructions once for several assistants. */
+  createSkill: (body: Omit<AssistantSkill,'id'>) => http().request<AssistantSkill>('POST','/api/assistants/skills',body),
+  /** Discover definitions in this project. */
+  list: async () => (await http().request<AssistantList>('GET', '/api/assistants')).assistants,
+  /** Save a new assistant. */
+  create: (body: AssistantDefinition) => http().request<Assistant>('POST', '/api/assistants', body),
+  /** Change the instructions for future turns. */
+  update: (id: string, body: AssistantDefinition) => http().request<Assistant>('PUT', path(id), body),
+  /** Change one assistant's model without interrupting its device or contact memory. */
+  setModel: (id:string, model: NonNullable<AssistantDefinition['model']> | null) => http().request<Assistant>('PATCH',path(id)+'/model',{model}),
+  ...conversations(http),
+  /** Remove this assistant and its messages. */
+  remove: (id: string) => http().request<void>('DELETE', path(id)),
+});
+
+/** Contact messages and memory operations. */
+const conversations = (http: HttpRef) => ({
+  /** Submit a contact message for asynchronous processing. */
+  send: (id: string, body: AssistantInput) => http().request<AssistantMessage>('POST', path(id) + '/messages', body),
+  /** Read the original receipt and latest response. */
+  message: (id: string, messageId: string) =>
+    http().request<AssistantMessage>('GET', path(id) + '/messages/' + segment(messageId, 'message ID')),
+  /** Erase a contact's conversation. */
+  forget: (id: string, contact: string) =>
+    http().request<void>('DELETE', path(id) + '/contacts/' + segment(contact, 'contact')),
+});

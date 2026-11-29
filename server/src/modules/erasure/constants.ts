@@ -20,6 +20,17 @@ export const PURGE_SETTLE_MS = HOUR_MS;
 
 /** Control-plane row kinds that carry a project and go with it. Recordings are erased by the recorder. */
 export const PROJECT_KINDS = [
+  'assistant',
+  'assistant_skill',
+  'assistant_lookup',
+  'assistant_thread',
+  'assistant_turn',
+  'assistant_identity',
+  'assistant_quota',
+  'assistant_link',
+  'assistant_device',
+  'assistant_device_key',
+  'assistant_delivery',
   'session',
   'credential',
   'membership',

@@ -2,6 +2,7 @@
  * What a registered browser runs as: its persona's fingerprint with the proxy
  * that belongs to it, sent in `auth_ok` with the persona's cookie jar.
  */
+import { isPublicPersona } from '../../personas/index.ts';
 import { desktopControl } from '../../control/desktop.ts';
 import { getAll as getAllCookies, getStorage } from '../../personas/cookies.ts';
 import { container } from '../../../app/container.ts';
@@ -26,6 +27,7 @@ export interface Identity {
  */
 export function identityFor(apiKey: string, persona, provider: string): Identity {
   const fingerprint = container.personas.fingerprintFor(persona);
+  if (isPublicPersona(persona.id)) return { fingerprint, residential: false };
   if (persona.proxy?.direct === true) return directIdentity(fingerprint, persona);
   const proxy = proxies.forPersona(personaOwner(apiKey), persona);
   const residential = !proxy && !fingerprint.proxy?.host && residentialFor(apiKey, persona, provider);
@@ -67,5 +69,6 @@ export async function welcomeMessage(apiKey: string, browserId: string, persona,
 /** The persona as the browser needs it: its name, cookie jar and localStorage, and this server's clock, which the cookie stamps are on. */
 function personaState(persona) {
   const id = persona.id;
+  if (isPublicPersona(id)) return { persona: { id, name: persona.name }, cookies: [], origins: {}, now: Date.now() };
   return { persona: { id, name: persona.name }, cookies: getAllCookies(id), origins: getStorage(id), now: Date.now() };
 }

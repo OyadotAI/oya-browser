@@ -1,0 +1,233 @@
+/** Recoverable text turn processor. Expired in-flight calls fail closed to avoid duplicate model charges. */
+import { randomUUID } from 'node:crypto';
+import { control } from '../control/service.ts';
+import {
+  REPLY_DRAIN_MS,
+  ACTIVE_CONTACTS,
+  LIMITS,
+  RECEIPT_TTL_MS,
+  LEASE_MS,
+  RECOVERY_MS,
+  enabled,
+} from './constants.ts';
+import { pack, unpack, view, resultPayload } from './records.ts';
+import { outbox, notifyDevice, typing, startDevices, stopDevices } from './whatsapp/index.ts';
+import { dispatch } from './dispatch.ts';
+import { recoverLookups } from './browser.ts';
+import { calendarReply, mayRead, recoverCalendars } from './calendar/store.ts';
+import { assignedSkills } from './skills.ts';
+import { respond } from './model.ts';
+
+/** Claim one queued turn before touching the model. */
+async function claim(tx, id, now) {
+  const thread = await tx.get('assistant_thread', id);
+  if (!thread?.pending.length || (thread.state === 'running' && thread.until > now)) return null;
+  const turn = await tx.get('assistant_turn', thread.pending[0]);
+  const agent = await tx.get('assistant', thread.assistant);
+  const project = await tx.get('project', thread.project);
+  if (!agent || !turn || !project?.key || project.deletedAt) return null;
+  const live = await activeDevice(tx, turn);
+  return takeLease(tx, thread, turn, agent, project, now, live);
+}
+/** Persist the claim before issuing an external call. */
+function takeLease(tx, thread, turn, agent, project, now, live) {
+  const token = randomUUID();
+  tx.put('assistant_thread', thread.id, { ...thread, state: 'running', token, until: now + LEASE_MS });
+  tx.put('assistant_turn', turn.id, { ...turn, state: 'running' });
+  return { thread, turn, agent, project, token, interrupted: !live || thread.state === 'running' };
+}
+/** Only the claimant can publish. Erasure or a newer lease fences late workers. */
+async function finish(tx, job, reply: string | null) {
+  const thread = await tx.get('assistant_thread', job.thread.id);
+  if (thread?.token !== job.token || !(await tx.get('assistant_turn', job.turn.id))) return;
+  if (!(await activeDevice(tx, job.turn)) || (job.fence && !(await mayRead(tx, job.fence)))) reply = null;
+  const text = unpack('turn', job.turn).text;
+  advance(tx, thread, text, job.private ? null : reply);
+  await saveResult(tx, { ...job.turn, ...(job.fence && { calendarFence: job.fence }) }, text, reply, job.private);
+}
+/** Publish the saved reply and delivery atomically. */
+async function saveResult(tx, turn, text, reply, privateCalendar) {
+  const state = reply ? 'completed' : 'failed';
+  const payload = resultPayload(turn, text, reply, privateCalendar);
+  tx.put('assistant_turn', turn.id, { ...turn, state, ...payload, expiresAt: Date.now() + RECEIPT_TTL_MS });
+  await outbox(tx, turn, reply);
+  notify(tx, turn, state);
+}
+/** Deliver only opaque references in project events. */
+function notify(tx, turn, state) {
+  if (turn.channel === 'test') return;
+  const event = state === 'completed' ? 'assistant.reply.ready' : 'assistant.reply.failed';
+  tx.emit(turn.project, event, null, { assistantId: turn.assistant, messageId: turn.id });
+}
+/** Retain bounded conversation context when a reply is successfully persisted. */
+function advance(tx, thread, text, reply) {
+  const pending = thread.pending.slice(1);
+  const history = withExchange(thread, text, reply);
+  const value = reply ? pack('memory', thread, history) : thread.value;
+  const state = pending.length ? 'queued' : 'idle';
+  tx.put('assistant_thread', thread.id, { ...thread, pending, state, value, token: null, until: null });
+}
+/** Keep complete pairs of contact and assistant turns. */
+function withExchange(thread, text, reply) {
+  const exchange = [
+    { role: 'user', content: text },
+    { role: 'assistant', content: reply },
+  ];
+  return [...memory(thread), ...exchange].slice(-LIMITS.history);
+}
+/** History for this contact only, in exchange order. */
+const memory = (thread) => (thread.value ? unpack('memory', thread) : []);
+/** Execute external work outside the retryable storage transaction. */
+export async function processThread(id, service = control(), answer = respond) {
+  const job = await service.store.transact((tx) => claim(tx, id, Date.now()));
+  if (!job) return false;
+  await perform(service, job, answer);
+  return true;
+}
+/** Signal typing only around a claimed turn and publish its result atomically. */
+async function perform(service, job, answer) {
+  const stopTyping = job.interrupted ? undefined : typing(job.turn);
+  let reply: string | null = null;
+  try {
+    if (!job.interrupted) reply = await replyTo(service, job, answer);
+  } finally {
+    stopTyping?.();
+    await publish(service, job, reply);
+  }
+}
+/** Notify the device after the reply and its outbox row have committed. */
+async function publish(service, job, reply) {
+  await service.store.transact((tx) => finish(tx, job, reply));
+  if (job.turn.channel === 'whatsapp') notifyDevice(job.turn.assistant);
+}
+/** A new model turn sees only this assistant and this contact's prior messages. */
+async function replyTo(service, job, answer) {
+  const text = unpack('turn', job.turn).text;
+  const calendar = await calendarReply(job.turn, text);
+  if (!calendar) return modelReply(service, job, text, answer);
+  job.private = true;
+  job.fence = 'fence' in calendar ? calendar.fence : null;
+  return calendar.reply;
+}
+/** A normal text sees private skills but never a calendar code or event. */
+async function modelReply(service, job, text, answer) {
+  const key = service.projectKey(job.project);
+  const definition = view(job.agent);
+  const skills = await assignedSkills(service.store, job.agent.project, definition.skillIds);
+  const instructions = [definition.instructions, ...skills.map((s) => s.name + '\n' + s.instructions)].join('\n\n');
+  const options = { ...job, pin: definition.model, browse: definition.plugins.includes('public-web') };
+  return (await answer(key, instructions, memory(job.thread), text, options)).slice(0, LIMITS.text);
+}
+/** Recover queued messages and expired claims without overlapping scans on one replica. */
+async function scan() {
+  calendarRecovery();
+  void recoverLookups().catch(() => console.error('[assistants] browser cleanup delayed'));
+  for (const row of await control().store.list('assistant_thread', { states: ['queued', 'running'] })) schedule(row.id);
+}
+/** Draining one contact at a time preserves order without blocking independent conversations. */
+const pendingThreads = new Set<string>();
+const activeThreads = new Map<string, Promise<void>>();
+/** A notification received during an active turn survives until the current claim is released. */
+function schedule(id: string) {
+  if (!timer) return;
+  pendingThreads.add(id);
+  pump();
+}
+/** Apply a process-wide concurrency ceiling to scans and immediate notifications together. */
+function pump() {
+  for (const id of pendingThreads) {
+    if (!timer || activeThreads.size >= ACTIVE_CONTACTS) break;
+    if (activeThreads.has(id)) continue;
+    pendingThreads.delete(id);
+    const task = runScheduled(id).finally(() => released(id));
+    activeThreads.set(id, task);
+  }
+}
+/** Release local capacity after the database records the outcome. */
+function released(id: string) {
+  activeThreads.delete(id);
+  pump();
+}
+/** Continue a thread that already has additional queued turns after completing its head. */
+async function runScheduled(id: string) {
+  const claimed = await processThread(id).catch(reportFailure);
+  if (!claimed) return;
+  const row = await control()
+    .store.get('assistant_thread', id)
+    .catch(() => null);
+  if (timer && row?.state === 'queued') pendingThreads.add(id);
+}
+/** Resolve aliases from the committed turn, and deliver saved command replies directly. */
+function onAccepted(id: string) {
+  void control()
+    .store.get('assistant_turn', id)
+    .then((row) => {
+      if (row?.state === 'queued') schedule(row.thread);
+      else if (row?.state === 'completed' && row.channel === 'whatsapp') notifyDevice(row.assistant);
+    })
+    .catch(() => console.error('[assistants] receipt notification failed'));
+}
+/** Background processing starts only on opted-in deployments. */
+let timer: ReturnType<typeof setInterval> | undefined;
+let scanning = false;
+/** Start one recovery loop per replica. */
+export function startAssistants() {
+  if (!enabled() || timer) return;
+  startDevices();
+  timer = setInterval(tick, RECOVERY_MS);
+  timer.unref();
+  dispatch.on('accepted', onAccepted);
+  tick();
+}
+/** Keep a single scan in flight and consume failures on the timer boundary. */
+function tick() {
+  if (scanning) return;
+  scanning = true;
+  void scan()
+    .catch(() => console.error('[assistants] inbox scan failed'))
+    .finally(() => {
+      scanning = false;
+    });
+}
+/** Stop scheduling new work during shutdown; a claimed turn is durably fenced. */
+export async function stopAssistants() {
+  dispatch.off('accepted', onAccepted);
+  pendingThreads.clear();
+  clearInterval(timer);
+  timer = undefined;
+  if (activeThreads.size) await drainActive();
+  stopDevices();
+}
+/** Bound the time a terminating replica holds its active claims. */
+function drainActive() {
+  return Promise.race([
+    Promise.allSettled(activeThreads.values()),
+    new Promise((r) => setTimeout(r, REPLY_DRAIN_MS).unref()),
+  ]);
+}
+
+/** Fence replies and model admission against unlink and device replacement. */
+async function activeDevice(tx, turn) {
+  if (turn.channel !== 'whatsapp') return true;
+  const d = await tx.get('assistant_device', turn.assistant);
+  if (d?.generation !== turn.generation) return false;
+  await tx.lock('assistant_device', d.id);
+  return (await tx.get('assistant_device', d.id))?.generation === turn.generation;
+}
+
+/** Recovery rechecks any unfinished database claim. */
+function reportFailure() {
+  console.error('[assistants] turn processing failed');
+  return false;
+}
+
+/** Keep one remote revocation scan in flight on this replica. */
+let calendarScan: Promise<void> | undefined;
+/** Schedule cleanup independently of contact queues. */
+function calendarRecovery() {
+  calendarScan ??= recoverCalendars()
+    .catch(() => console.error('[assistants] calendar cleanup delayed'))
+    .finally(() => {
+      calendarScan = undefined;
+    });
+}

@@ -86,13 +86,13 @@ export function requireLlm(apiKey) {
  * The model settings for a run. Settings belong to the calling API key; a key
  * that has set none falls back to the deployment-wide values.
  */
-async function llmFor(apiKey, browserId?: string) {
+async function llmFor(apiKey, browserId?: string, requestedModel?: string) {
   const { openaiKey, baseUrl, model, own, transport } = await resolveFresh(apiKey, browserId);
   enforceBudget(apiKey, own);
   if (!openaiKey) throw missingLlm(apiKey);
   const freshKey = () => resolveFresh(apiKey, browserId).then((fresh) => fresh.openaiKey);
   const llm = { openaiKey, baseUrl, model, hosted: !own, freshKey, transport };
-  return { llm, budget: () => stepAllowed(apiKey, own) };
+  return { llm, budget: () => stepAllowed(apiKey, own, requestedModel) };
 }
 
 /**
@@ -100,17 +100,17 @@ async function llmFor(apiKey, browserId?: string) {
  * and the person's plan, whose allowance a long run or runs side by side could
  * otherwise spend far past.
  */
-async function stepAllowed(apiKey, own) {
+async function stepAllowed(apiKey, own, requestedModel?: string) {
   enforceBudget(apiKey, own);
-  await container.billing.entitlements.admitAgent(apiKey);
+  await container.billing.entitlements.admitAgent(apiKey, requestedModel);
 }
 
 /**
  * The run's model settings, once the project's model policy and the person's plan admit another agent run.
  * Exported for one-shot model calls (page translation) that need the same refusals as Ask.
  */
-export async function admitModel(apiKey, browserId?: string) {
-  const settings = await llmFor(apiKey, browserId);
+export async function admitModel(apiKey, browserId?: string, requestedModel?: string) {
+  const settings = await llmFor(apiKey, browserId, requestedModel);
   await requireLlmAllowed(apiKey, settings.llm.baseUrl);
   await settings.budget();
   return settings;

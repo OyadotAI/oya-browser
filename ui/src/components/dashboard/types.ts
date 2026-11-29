@@ -66,6 +66,8 @@ export interface BrowserDetail extends BrowserRow {
 
 /** The fleet summary from GET /fleet. */
 export interface Fleet {
+  /** Project users can discover the assistants workspace without permission to read private settings. */
+  assistants_enabled?: boolean;
   /** When it was computed (ISO). */
   at: string;
   /** How long the server has been up. */

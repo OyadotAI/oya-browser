@@ -442,3 +442,8 @@ export class PersonaService {
     this.slots.clear();
   }
 }
+
+/** Build a stateless persona for an enrolled public lookup without storing project cookies or credentials. */
+export function transientPersona(id: string, owner: string) {
+  return newPersona({ id, seed: seedFromString(id), owner }, { name: 'Public web lookup' });
+}

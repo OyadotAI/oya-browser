@@ -1,0 +1,76 @@
+/** Bounds on hosted assistant definitions and queued text turns. */
+export const LIMITS = {
+  name: 100,
+  instructions: 8000,
+  contact: 200,
+  text: 8000,
+  pending: 16,
+  history: 20,
+  assistants: 100,
+  library: 100,
+  attachedSkills: 8,
+  skillText: 1500,
+};
+/** Upper bound before treating an interrupted model call as an unknown outcome. */
+export const LEASE_MS = 300_000;
+/** Time between worker recovery scans. */
+export const RECOVERY_MS = 15_000;
+/** Operators enable the preview after provisioning model access. */
+export const enabled = () => process.env.OYA_ASSISTANTS_ENABLED === 'true';
+/** Reject stale sender signatures after five minutes. */
+export const SIGNATURE_WINDOW_MS = 300_000;
+/** Entropy of integration signing keys in bytes. */
+export const SIGNING_BYTES = 32;
+
+/** Short-lived contact proof entropy and validity. */
+export const LINK_BYTES = 18;
+/** Ten minutes for a contact to switch channels. */
+export const LINK_MS = 600_000;
+/** Renew socket ownership before another replica can take over. */
+export const WA_LEASE_MS = 60_000;
+/** Expire pairing attempts when the builder leaves without scanning. */
+export const WA_PAIR_MS = 180_000;
+/** Rolling admission window for new messages. */
+export const INBOUND_WINDOW_MS = 60_000;
+/** Allow short bursts of messages from a single contact. */
+export const CONTACT_WINDOW_MAX = 12;
+/** Aggregate ingress ceiling for one project's assistants. */
+export const PROJECT_WINDOW_MAX = 120;
+/** Completed receipts and already submitted deliveries remain available for thirty days. */
+export const RECEIPT_TTL_MS = 2_592_000_000;
+/** WhatsApp server acknowledgement in the protocol status enum. */
+export const SERVER_ACK = 2;
+
+/** Bound model calls across independent contacts on each worker. */
+export const ACTIVE_CONTACTS = 8;
+/** Refresh the chat-scoped composing signal while a lookup is running. */
+export const PRESENCE_MS = 6000;
+/** Grace period for active turns during a server shutdown. */
+export const REPLY_DRAIN_MS = 20_000;
+/** Bound independently admitted browser lifetimes below the turn lease. */
+export const LOOKUP_MS = 55_000;
+/** Allow the managed browser to enroll and render its document. */
+export const READY_POLL_MS = 350;
+/** Keep evidence within a short-message model budget. */
+export const PAGE_CHARS = 12_000;
+
+/** Model IDs the self-host operator explicitly permits on their shared provider credential. */
+export const localModels = () => (process.env.OYA_ASSISTANTS_LOCAL_MODELS || '').split(',').map((id) => id.trim());
+/** Leave enough time to record a timed-out turn before another worker can reclaim its lease. */
+export const REPLY_MS = 210_000;
+/** Bound the list a public search page may offer to the source selector. */
+export const SEARCH_LINKS = 12;
+/** Consent and its confirmation must finish within one short pairing window. */
+export const CALENDAR_PAIR_MS = 600_000;
+/** Maximum provider request duration before the contact can retry. */
+export const COMPOSIO_TIMEOUT_MS = 12_000;
+/** Range explained to contacts when no next event exists. */
+export const CALENDAR_DAYS = 30;
+/** Milliseconds in one day of the bounded read. */
+const DAY_MS = 86_400_000;
+/** Upper bound for the calendar time window. */
+export const CALENDAR_HORIZON_MS = CALENDAR_DAYS * DAY_MS;
+/** Keep an external event title within a single message. */
+export const CALENDAR_TITLE_CHARS = 256;
+/** Bound failed code guesses independently of the inbox rate limit. */
+export const CALENDAR_GUESSES = 5;

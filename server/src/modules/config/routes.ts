@@ -2,6 +2,7 @@
  * REST routes: config.
  */
 
+import { enabled as assistantsEnabled } from '../assistants/constants.ts';
 import { Router } from 'express';
 import { Status } from '../../platform/http-status.ts';
 import { authMiddleware } from '../auth/service.ts';
@@ -33,7 +34,7 @@ const auditUpdate = (req, actorKey, meta) =>
  * nothing falls back to the host defaults.
  */
 router.get('/config', authMiddleware, (req, res) => {
-  res.json(keyConfig.get(getKey(req)));
+  res.json({ ...keyConfig.get(getKey(req)), assistants_enabled: assistantsEnabled() });
 });
 
 /** POST /config/model-test sends one fixed request using only the caller's saved provider key. */

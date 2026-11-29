@@ -25,6 +25,7 @@ RUN apk add --no-cache docker-cli
 
 # Install server deps (production only)
 COPY server/package.json server/package-lock.json ./
+COPY server/install/ ./install/
 RUN npm ci --omit=dev
 
 # Server source, and its vendor/ folder beside it

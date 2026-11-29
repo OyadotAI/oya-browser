@@ -6,7 +6,7 @@
  */
 export { getConnection, getKeelConnection, closeConnection, createConnection } from './factory.ts';
 export { storageConfig, STORAGE_KINDS, type StorageConfig } from './config.ts';
-export { pgRemote, closePgPool } from './postgres.ts';
+export { pgRemote, closePgPool, assistantListener, signalAssistantDevice } from './postgres.ts';
 export { USAGE_FIELDS } from './schema.ts';
 export { importLegacyFile } from './legacy.ts';
 export { RecordTable } from './records.ts';

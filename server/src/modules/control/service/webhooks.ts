@@ -12,6 +12,8 @@ import { sendWebhook, signedEvent } from '../worker/webhook.ts';
 
 /** What the Settings endpoint offers to subscribe to; an empty selection means all. */
 export const WEBHOOK_EVENTS = [
+  'assistant.reply.ready',
+  'assistant.reply.failed',
   'session.queued',
   'session.provisioning',
   'session.ready',

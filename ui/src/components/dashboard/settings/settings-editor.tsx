@@ -27,12 +27,17 @@ export interface SettingsProps {
   onRerunSetup?: () => void;
   /** The section to open on. */
   initialSection?: Section;
+  /** Provider previewed by the assistant builder before opening settings. */
+  initialProvider?: string;
 }
 
+const PROVIDER_NOTICE =
+  'Project-wide settings. Switching providers changes the default for other assistants and may require updating their pinned models.';
 /** The dialog for one session. */
-export default function SettingsEditor({ onClose, apiKey, projectId, onRerunSetup, initialSection }: SettingsProps) {
+export default function SettingsEditor(props: SettingsProps) {
+  const { onClose, apiKey, projectId, onRerunSetup, initialSection, initialProvider } = props;
   const [section, setSection] = useState<Section>(initialSection || 'model');
-  const editor = useSettingsEditor(apiKey, onClose);
+  const editor = useSettingsEditor(apiKey, onClose, initialProvider);
   const { config, error, saving } = editor;
   const rerun = onRerunSetup && (() => (editor.close(), onRerunSetup()));
   return (
@@ -40,7 +45,7 @@ export default function SettingsEditor({ onClose, apiKey, projectId, onRerunSetu
       open
       onClose={editor.close}
       title="Settings"
-      description="Your defaults. Every browser, ready to work."
+      description={initialProvider ? PROVIDER_NOTICE : 'Your defaults. Every browser, ready to work.'}
       size="lg"
       footer={<EditorFooter editor={editor} />}
     >

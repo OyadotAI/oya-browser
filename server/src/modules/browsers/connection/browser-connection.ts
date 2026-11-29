@@ -3,6 +3,8 @@
  * (admission, persona, registration, welcome, heartbeat) and routes every later
  * message to its handler. Each stage lives in its own module.
  */
+import { fingerprint } from '../../../platform/audit.ts';
+import { transientPersona, isPublicPersona } from '../../personas/index.ts';
 import { registry } from '../registry.ts';
 import { metrics } from '../../../platform/metrics.ts';
 import { container } from '../../../app/container.ts';
@@ -87,6 +89,7 @@ export class BrowserConnection implements Connection {
   /** `auth` authenticates; everything else needs an authenticated socket. */
   private async route(msg) {
     if (msg.type === 'auth') return this.authenticate(msg);
+    if (isPublicPersona(this.persona?.id) && !PUBLIC_FRAMES.has(msg.type)) return;
     if (this.authenticated && Object.hasOwn(HANDLERS, msg.type)) await HANDLERS[msg.type](this, msg);
   }
 
@@ -176,7 +179,7 @@ const unclaimed = new Map<string, BrowserConnection>();
 /** Resolves the browser's key and persona slot while the socket stays open. */
 async function acquireAdmission(conn: BrowserConnection, msg) {
   const admitted = await admit(msg);
-  conn.cloudVerified = await checkEnrolment(admitted.browserId, msg.enrollment_token);
+  conn.cloudVerified = await checkEnrolment(admitted.browserId, msg.enrollment_token, msg.persona);
   if (!conn.isOpen()) return false;
   claimSlot(conn, admitted, msg);
   return true;
@@ -187,7 +190,9 @@ function claimSlot(conn: BrowserConnection, admitted: Admitted, msg) {
   claimRegistered(admitted.browserId, admitted.apiKey);
   clearPending(admitted.browserId, admitted.apiKey);
   Object.assign(conn, admitted);
-  conn.persona = takePersona(conn.apiKey, conn.browserId, msg.persona, msg.host_platform);
+  conn.persona = isPublicPersona(msg.persona)
+    ? container.personas.acquire(transientPersona(msg.persona, fingerprint(conn.apiKey)), conn.browserId)
+    : takePersona(conn.apiKey, conn.browserId, msg.persona, msg.host_platform);
   unclaimed.set(conn.browserId, conn);
 }
 
@@ -211,6 +216,7 @@ function closeReplaced(conn: BrowserConnection) {
 /** Sends `auth_ok` and, when non-empty, the persona's initial cookie jar. */
 function sendGreeting(conn: BrowserConnection, greeting: object) {
   conn.send(greeting);
+  if (isPublicPersona(conn.persona.id)) return;
   const cookies = getAllCookies(conn.persona.id);
   if (cookies.length > 0) conn.send({ type: 'cookie_sync', cookies });
 }
@@ -255,3 +261,6 @@ function parse(raw) {
     return null;
   }
 }
+
+/** Public workers return native command results and liveness, never persistent profile data. */
+const PUBLIC_FRAMES = new Set(['ping', 'pong', 'cmd_result', 'proxy_bytes']);

@@ -25,6 +25,8 @@ import { llmApi, playbookApi } from './api/playbooks.js';
 import { proxyApi } from './api/proxies.js';
 import { personaApi } from './api/personas.js';
 import { personaGroupApi } from './api/persona-groups.js';
+import { assistantApi } from './api/assistants.js';
+export type { Assistant, AssistantDefinition, AssistantSkill, AssistantInput, AssistantMessage } from './api/assistants.js';
 import { configApi } from './api/config.js';
 import { waitUntilConnected } from './api/ready.js';
 import { desktopApi, signup } from './api/agent.js';
@@ -106,6 +108,9 @@ export class Oya {
 
   /** The same as `personaGroups`, matching the `profiles` alias. */
   readonly profileGroups = this.personaGroups;
+
+  /** Build and message project-owned hosted assistants. */
+  readonly assistants = assistantApi(() => this.http);
 
   /** What this key has spent. */
   usage(): Promise<unknown> {

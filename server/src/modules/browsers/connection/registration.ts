@@ -2,6 +2,7 @@
  * Recording an admitted browser: the control plane adopts the session, the
  * registry lists it, and usage starts counting.
  */
+import { isPublicPersona, publicPersonaId } from '../../personas/index.ts';
 import { control, hash } from '../../control/service.ts';
 import { registry } from '../registry.ts';
 import { metrics } from '../../../platform/metrics.ts';
@@ -57,8 +58,9 @@ export function providerOf(browserId: string, claimed?: string) {
 }
 
 /** A managed browser must present the enrolment token its session was created with. */
-export async function checkEnrolment(browserId: string, token?: string) {
+export async function checkEnrolment(browserId: string, token?: string, persona?: string) {
   const durable = await control().store.get('session', browserId);
+  if (isPublicPersona(durable?.persona) || isPublicPersona(persona)) verifyPublic(durable, browserId, persona);
   if (durable?.hostedProvider || durable?.cleanup?.kind === 'vendor')
     throw new Error('Hosted vendor connection required');
   if (durable?.enrollmentHash && durable.enrollmentHash !== hash(String(token || ''))) {
@@ -149,4 +151,10 @@ function addToRegistry(reg: Registration, provider: string, msg) {
   const offered = { cdp: msg.cdp === true, profileSync: msg.profile_sync === true, actions };
   registry.add(browserId, { ws, apiKey, name, cloudVerified, clientType: 'oya', persona, provider, ...offered });
   registry.get(browserId).authToken = authToken;
+}
+
+/** A public session must enroll as the exact isolated identity from its durable reservation. */
+function verifyPublic(row, id, requested) {
+  if (!row?.enrollmentHash || row.persona !== publicPersonaId(id) || requested !== row.persona)
+    throw Error('Public lookup enrollment mismatch');
 }

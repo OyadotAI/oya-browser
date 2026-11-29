@@ -23,6 +23,10 @@ const ownExpiry = (body) => body.expiresAt;
 const EXPIRY: Record<string, (body) => number | null> = {
   session: (body) =>
     TERMINAL.includes(body.state) ? (body.updatedAt || body.createdAt) + TERMINAL_SESSION_TTL_MS : null,
+  assistant_quota: ownExpiry,
+  assistant_turn: ownExpiry,
+  assistant_delivery: ownExpiry,
+  assistant_link: ownExpiry,
   ticket: ownExpiry,
   invite: ownExpiry,
   hold: ownExpiry,

@@ -124,6 +124,8 @@ interface ConfirmProps {
   body: ReactNode;
   /** The go-ahead button's text. */
   confirmLabel?: string;
+  /** Initially focus the safe action on a permanent deletion. */
+  cancelFirst?: boolean;
   /** Draws the go-ahead in red. */
   danger?: boolean;
   /** Disables the go-ahead while the action runs. */
@@ -139,6 +141,7 @@ export function Confirm({
   body,
   confirmLabel = 'Confirm',
   danger = false,
+  cancelFirst = false,
   busy = false,
 }: ConfirmProps) {
   return (
@@ -149,7 +152,12 @@ export function Confirm({
       size="sm"
       footer={
         <>
-          <button onClick={onClose} className="btn-ghost">
+          <button
+            data-dialog-initial={cancelFirst || undefined}
+            disabled={cancelFirst && busy}
+            onClick={onClose}
+            className="btn-ghost"
+          >
             Cancel
           </button>
           <button onClick={onConfirm} disabled={busy} className={danger ? 'btn-danger' : 'btn-primary'}>

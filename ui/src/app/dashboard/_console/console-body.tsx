@@ -12,6 +12,7 @@ import BrowserPanel from '@/components/dashboard/browser-panel';
 import PersonasTab from '@/components/dashboard/personas-tab';
 import ControlTab from '@/components/dashboard/control-tab';
 import PlaybooksTab from '@/components/dashboard/playbooks-tab';
+import AssistantsTab from '@/components/dashboard/assistants-tab';
 import RoutinesTab from '@/components/dashboard/routines-tab';
 import DesktopBanner from '@/components/dashboard/desktop-banner';
 import { isOyaProvider } from '@/components/dashboard/config';
@@ -62,7 +63,9 @@ function TabBar({ c }: Props) {
   return (
     <div className="flex items-center gap-1 border-b border-border px-4 lg:px-6">
       <div ref={row} className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
-        {TABS.map((t) => (
+        {TABS.filter(
+          (t) => t.key !== 'assistants' || (c.fleet?.assistants_enabled ?? c.config?.assistants_enabled),
+        ).map((t) => (
           <button
             key={t.key}
             onClick={() => c.patch({ tab: t.key })}
@@ -137,6 +140,9 @@ function TabContent({ c }: Props) {
       )}
       {view.tab === 'playbooks' && (
         <PlaybooksTab key={scope} apiKey={apiKey} browsers={c.browsers} personas={c.personas} now={c.now} />
+      )}
+      {view.tab === 'assistants' && (c.fleet?.assistants_enabled ?? c.config?.assistants_enabled) && (
+        <AssistantsTab key={scope} apiKey={apiKey} />
       )}
       {view.tab === 'routines' && <RoutinesTab key={scope} apiKey={apiKey} now={c.now} personas={c.personas} />}
       {view.tab === 'control' && (

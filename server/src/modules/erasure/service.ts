@@ -11,6 +11,7 @@
  * key from ever opening a new project. The audit log is kept, and the
  * project's control events age out under the audit retention like any other's.
  */
+import { clearCalendars } from '../assistants/calendar/store.ts';
 import { HttpError } from '../../platform/errors.ts';
 import { Status } from '../../platform/http-status.ts';
 import { BILLING_STATES, PROJECT_KINDS, PURGE_GRACE_MS, PURGE_SETTLE_MS } from './constants.ts';
@@ -116,6 +117,7 @@ export class Erasure {
   async purge(p: Project) {
     if (await this.waiting(p)) return;
     await this.deps.rows.deleteProjectRows(p.legacyOwner, p.id);
+    await this.deps.store().transact((tx) => clearCalendars(tx, p.id, null));
     for (const kind of PROJECT_KINDS) await this.deleteKind(kind, p.id);
     await this.tombstone(p.id);
     this.deps.audit({ action: 'project.purge', targetType: 'project', targetId: p.id });

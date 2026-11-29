@@ -40,6 +40,8 @@ export interface KeyConfig {
   onboarded: string;
   /** When a desktop browser last connected with this key. */
   desktop_seen_at: string;
+  /** Server supports the hosted assistant inbox. */
+  assistants_enabled?: boolean;
   /** Whether an LLM key is saved. */
   has_openai_key: boolean;
   /** Whether these settings come from a parent key. */

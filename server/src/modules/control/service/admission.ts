@@ -122,7 +122,7 @@ function mustQueue(sessions, p, o) {
 /** The project's cloud starts in the last hour; refuses past the hourly quota. */
 function recentCloudStarts(p, o) {
   const recentCloud = (p.recentCloud || []).filter((t) => t >= stamp() - HOUR_MS);
-  if (o.hourlyLimit && o.provider === 'oya-cloud' && recentCloud.length >= o.hourlyLimit)
+  if (o.hourlyLimit && (o.provider === 'oya-cloud' || o.meterCloud) && recentCloud.length >= o.hourlyLimit)
     throw fault('hourly_quota', 'Sandbox hourly quota reached', Status.TOO_MANY_REQUESTS);
   return recentCloud;
 }
@@ -167,7 +167,7 @@ function admit(sessions, p, o, full) {
   const rate = p.settings.rates[o.provider];
   const reserveUsd = !full && rate !== undefined ? rate / MINUTES_PER_HOUR : 0;
   checkBudgets(sessions, p, o, rate, reserveUsd);
-  if (o.provider === 'oya-cloud') p.recentCloud = [...recentCloud, stamp()];
+  if (o.provider === 'oya-cloud' || o.meterCloud) p.recentCloud = [...recentCloud, stamp()];
   return { rate, reserveUsd };
 }
 

@@ -82,13 +82,14 @@ export class Entitlements {
   }
 
   /** Admits an agent step: the plan's steps, and on the hosted model its allowance and a model it prices. */
-  async admitAgent(key: string) {
+  async admitAgent(key: string, requestedModel?: string) {
     if (!hosted()) return;
     const standing = await this.standingFor(key);
     if (!standing) return this.admitTrial(key);
     await this.checkAllowance(standing, 'agent_steps', 'steps', 'agent steps');
     if (this.deps.ownsModel(key)) return;
-    if (!priced(this.deps.modelOf(key))) throw unpricedModel(this.deps.modelOf(key));
+    const model = requestedModel || this.deps.modelOf(key);
+    if (!priced(model)) throw unpricedModel(model);
     await this.checkAllowance(standing, 'hosted_llm_microusd', 'llmMicroUsd', 'hosted model use');
   }
 
