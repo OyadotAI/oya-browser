@@ -5319,6 +5319,72 @@
           }
         ]
       }
+    },
+    "/api/assistants/{id}/whatsapp/reply-policy": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "getAssistantWhatsAppReplyPolicy",
+        "summary": "Read the administrator-owned WhatsApp reply policy",
+        "responses": {
+          "200": {
+            "description": "Current reply settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsAppReplyPolicy"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator permission required"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "setAssistantWhatsAppReplyPolicy",
+        "summary": "Replace the administrator-owned WhatsApp reply policy",
+        "responses": {
+          "200": {
+            "description": "Current reply settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsAppReplyPolicy"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator permission required"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WhatsAppReplyPolicy"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6264,6 +6330,32 @@
           "revision",
           "program"
         ]
+      },
+      "WhatsAppReplyPolicy": {
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "mode",
+          "numbers"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "nobody",
+              "allowlist",
+              "all"
+            ]
+          },
+          "numbers": {
+            "type": "array",
+            "maxItems": 250,
+            "items": {
+              "type": "string"
+            },
+            "description": "International phone numbers beginning with + and country code."
+          }
+        }
       }
     },
     "responses": {

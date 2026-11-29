@@ -9,7 +9,7 @@ import { calendarConfig } from './calendar/provider.ts';
 import { calendarConsent } from './calendar/routes.ts';
 import { listSkills, createSkill, deleteSkill } from './skills.ts';
 import { enabled } from './constants.ts';
-import { connect, disconnect, status } from './whatsapp/index.ts';
+import { connect, disconnect, status, readPolicy, savePolicy } from './whatsapp/index.ts';
 import { receive, rotate } from './webhook.ts';
 import { choices, validatePin } from './choices.ts';
 import { create, list, change, remove, owned, changeModel } from './records.ts';
@@ -145,4 +145,13 @@ assistants.get('/assistants/:id/whatsapp', authMiddleware, async (req, res) => {
 assistants.delete('/assistants/:id/whatsapp', authMiddleware, async (req, res) => {
   await disconnect(await administrator(req), req.params.id);
   res.sendStatus(Status.NO_CONTENT);
+});
+
+/** Only pairing administrators can read contact numbers. */
+assistants.get('/assistants/:id/whatsapp/reply-policy', authMiddleware, async (req, res) => {
+  res.set('Cache-Control', 'no-store').json(await readPolicy(await administrator(req), req.params.id));
+});
+/** Save the reply policy independently of device connection state. */
+assistants.put('/assistants/:id/whatsapp/reply-policy', authMiddleware, async (req, res) => {
+  res.set('Cache-Control', 'no-store').json(await savePolicy(await administrator(req), req.params.id, req.body));
 });

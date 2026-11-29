@@ -48,3 +48,15 @@ it('deletes the shared skill through its encoded project-library resource', asyn
   await oya.assistants.deleteSkill('a skill');
   assert.equal(calls[0].method, 'DELETE');
 });
+
+it('loads and saves a private WhatsApp reply policy for an encoded assistant id', async () => {
+  const url = '/api/assistants/my%20assistant/whatsapp/reply-policy';
+  const desired = { mode: 'allowlist' as const, numbers: ['+447700900123'] };
+  const { oya, calls } = client({
+    ['GET ' + url]: { body: { mode: 'nobody', numbers: [] } },
+    ['PUT ' + url]: { body: desired },
+  });
+  assert.equal((await oya.assistants.whatsAppReplyPolicy('my assistant')).mode, 'nobody');
+  assert.deepEqual(await oya.assistants.setWhatsAppReplyPolicy('my assistant', desired), desired);
+  assert.deepEqual(calls[1].body, desired);
+});

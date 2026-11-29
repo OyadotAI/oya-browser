@@ -3,13 +3,14 @@ import { afterEach, it, expect, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AssistantWhatsApp from '@/components/dashboard/assistant-whatsapp';
-import { api } from '@/lib/api-client';
+import type { api } from '@/lib/api-client';
 
+const mockApi = vi.hoisted(() => vi.fn<typeof api>());
 vi.mock('@/lib/api-client', async (actual) => ({
   ...(await actual<typeof import('@/lib/api-client')>()),
-  api: vi.fn(),
+  api: (path: string, options: Parameters<typeof api>[1]) =>
+    path.endsWith('/reply-policy') ? Promise.resolve({ mode: 'nobody', numbers: [] }) : mockApi(path, options),
 }));
-const mockApi = vi.mocked(api);
 afterEach(() => {
   cleanup();
   mockApi.mockReset();
@@ -80,6 +81,31 @@ it('clears a lost cancellation response when status confirms the device disconne
     });
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByTitle('WhatsApp device pairing code')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('keeps a reply-policy draft across a network polling failure and clears it when admin access is lost', async () => {
+  vi.useFakeTimers();
+  try {
+    mockApi
+      .mockResolvedValueOnce({ state: 'ready', qr: null, canPair: true })
+      .mockRejectedValueOnce(new Error('Network unavailable'))
+      .mockResolvedValueOnce({ state: 'ready', qr: null, canPair: false });
+    await act(async () => {
+      render(<AssistantWhatsApp apiKey="fixture" id="muse" />);
+    });
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'allowlist' } });
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '+44 7700' } });
+    await act(async () => {
+      await vi.advanceTimersToNextTimerAsync();
+    });
+    expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('+44 7700');
+    await act(async () => {
+      await vi.advanceTimersToNextTimerAsync();
+    });
+    expect(screen.queryByRole('textbox')).toBeNull();
   } finally {
     vi.useRealTimers();
   }

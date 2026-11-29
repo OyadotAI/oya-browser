@@ -73,6 +73,11 @@ export interface WhatsAppDevice {
   /** Short-lived pairing material. */
   qr: string | null;
 }
+/** Administrator-owned rules for automatic replies from the linked number. */
+export interface WhatsAppReplyPolicy {
+  /** Who may start a WhatsApp conversation. */ mode: 'all' | 'allowlist' | 'nobody';
+  /** Allowed international phone numbers. */ numbers: string[];
+}
 /** Reusable instructions owned by a project. */
 export interface AssistantSkill {
   /** Assignment identity. */ id: string;
@@ -93,6 +98,11 @@ const gateways = (http: HttpRef) => ({
   whatsAppStatus: (id: string) => http().request<WhatsAppDevice>('GET', path(id) + '/whatsapp'),
   /** Stop handling incoming messages and erase local WhatsApp credentials. */
   disconnectWhatsApp: (id: string) => http().request<void>('DELETE', path(id) + '/whatsapp'),
+  /** Read the reply policy as a pairing administrator. */
+  whatsAppReplyPolicy: (id: string) => http().request<WhatsAppReplyPolicy>('GET', path(id) + '/whatsapp/reply-policy'),
+  /** Replace the reply policy without reconnecting the linked number. */
+  setWhatsAppReplyPolicy: (id: string, policy: WhatsAppReplyPolicy) =>
+    http().request<WhatsAppReplyPolicy>('PUT', path(id) + '/whatsapp/reply-policy', policy),
   /** Rotate the key accepted by the assistant webhook. */
   rotateInboundKey: (id: string) =>
     http().request<{ /** The integration signing secret. */ secret: string }>('POST', path(id) + '/inbound-key'),

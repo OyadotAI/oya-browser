@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+- Choose who a linked WhatsApp number can reply to. New links start on Nobody. Administrators can allow all direct contacts or save a list of international phone numbers.
+
 ## [1.0.301](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.301) · 2026-11-29
 
 - Newly linked WhatsApp numbers start with automatic replies paused. Existing registered numbers retain their current behavior while sender permissions roll out.

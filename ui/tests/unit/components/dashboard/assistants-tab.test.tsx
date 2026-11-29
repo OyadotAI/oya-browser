@@ -13,7 +13,9 @@ vi.mock('@/lib/api-client', async (actual) => ({
           apps: [{ name: 'Google Calendar', slug: 'googlecalendar', action: 'Read next event' }],
           nextCursor: null,
         })
-      : mockApi(path, options),
+      : path.endsWith('/whatsapp/reply-policy')
+        ? Promise.resolve({ mode: 'nobody', numbers: [] })
+        : mockApi(path, options),
 }));
 const agent = { id: 'a', name: 'Muse', instructions: 'Be brief' };
 afterEach(() => {

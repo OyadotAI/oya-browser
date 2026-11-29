@@ -39,6 +39,7 @@ export type {
   AssistantSampleRequest,
   AssistantSkill,
   AssistantInput,
+  WhatsAppReplyPolicy,
   AssistantMessage,
 } from './api/assistants.js';
 import { configApi } from './api/config.js';

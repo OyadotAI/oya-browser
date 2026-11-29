@@ -1,9 +1,11 @@
 /** Pair a builder-controlled WhatsApp account by displaying its short-lived device QR locally. */
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import WhatsAppPolicy from './assistant-whatsapp-policy';
 import { Smartphone } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { api, errorMessage } from '@/lib/api-client';
+import { Status } from '@/lib/http-status';
+import { ApiError, api, errorMessage } from '@/lib/api-client';
 
 /** Pairing material is held only in component memory. */
 interface Device {
@@ -49,7 +51,10 @@ function useStatus(path: string, apiKey: string) {
         }
       } catch (e) {
         if (relevant()) {
-          setDevice(null);
+          const denied =
+            e instanceof ApiError &&
+            [Status.FORBIDDEN, Status.UNAUTHORIZED, Status.NOT_FOUND, Status.GONE].some((code) => code === e.status);
+          setDevice((old) => (denied || !old ? null : { ...old, qr: null }));
           setError(errorMessage(e));
         }
       }
@@ -105,6 +110,10 @@ function PairingCode({ qr }: { /** Current provider-issued pairing payload. */ q
 }
 /** Explain the effect of linking before opening a device pairing window. */
 export default function AssistantWhatsApp(props: Props) {
+  return <DevicePanel key={props.id + props.apiKey} {...props} />;
+}
+/** Discard privileged values when the project credential or assistant changes. */
+function DevicePanel(props: Props) {
   const { device, error, busy, change } = useDevice(props);
   const active = Boolean(device && device.state !== 'disconnected');
   const ready = device?.state === 'ready';
@@ -123,10 +132,11 @@ export default function AssistantWhatsApp(props: Props) {
             </p>
           </div>
           <p className="mt-1.5 text-sm leading-relaxed text-text-muted">
-            This assistant will answer new direct text messages sent to your linked number.
+            Choose who can receive automatic replies to direct text messages.
           </p>
         </div>
       </div>
+      {device?.canPair && <WhatsAppPolicy linked={active} {...props} />}
       {device?.qr && <PairingCode qr={device.qr} />}
       {device?.canPair && (
         <button
