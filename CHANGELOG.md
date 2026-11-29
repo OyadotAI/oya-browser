@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+## [1.0.300](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.300) · 2026-11-29
+
 - `browser_eval` returns `null` for an `undefined` value instead of failing the whole result, so `{error: window.lastError}` works when nothing has failed. A function, symbol or bigint is still refused, and the error now names the key and the type.
 
 ## [1.0.299](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.299) · 2026-11-29
