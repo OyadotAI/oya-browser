@@ -6,6 +6,10 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+### Fixed
+
+- Fixed the SDK lint and formatting checks that blocked the managed assistants rollout.
+
 ## [1.0.296](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.296) · 2026-11-29
 
 ### Added

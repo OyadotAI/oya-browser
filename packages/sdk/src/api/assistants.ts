@@ -5,10 +5,10 @@ import type { HttpRef } from './shapes.js';
 /** Instructions and display name chosen by the builder. */
 export interface AssistantDefinition {
   /** Project-owned skills to apply when replying. */ skillIds?: string[];
-  /** Enabled first-party plugins. */ plugins?: ('public-web')[];
-  /** Apps contacts may connect to their own account. */ connections?: ('googlecalendar')[];
+  /** Enabled first-party plugins. */ plugins?: 'public-web'[];
+  /** Apps contacts may connect to their own account. */ connections?: 'googlecalendar'[];
   /** Pin a supported project model or inherit the default. */
-  model?: { /** Provider identifier. */ provider:string; /** Model identifier. */ model:string } | null;
+  model?: { /** Provider identifier. */ provider: string; /** Model identifier. */ model: string } | null;
   /** Public name for this assistant. */
   name: string;
   /** Builder's behavior and tone instructions. */
@@ -74,13 +74,16 @@ const gateways = (http: HttpRef) => ({
   rotateInboundKey: (id: string) =>
     http().request<{ /** The integration signing secret. */ secret: string }>('POST', path(id) + '/inbound-key'),
 });
-/** Project credentials stay in the calling application. */
-export const assistantApi = (http: HttpRef) => ({
-  ...gateways(http),
+/** Project skill library operations shared across assistant definitions. */
+const skills = (http: HttpRef) => ({
   /** List available reusable instructions. */
-  listSkills: async () => (await http().request<AssistantList>('GET','/api/assistants')).skills,
+  listSkills: async () => (await http().request<AssistantList>('GET', '/api/assistants')).skills,
   /** Save instructions once for several assistants. */
-  createSkill: (body: Omit<AssistantSkill,'id'>) => http().request<AssistantSkill>('POST','/api/assistants/skills',body),
+  createSkill: (body: Omit<AssistantSkill, 'id'>) =>
+    http().request<AssistantSkill>('POST', '/api/assistants/skills', body),
+});
+/** Create, configure and remove the project’s assistant definitions. */
+const definitions = (http: HttpRef) => ({
   /** Discover definitions in this project. */
   list: async () => (await http().request<AssistantList>('GET', '/api/assistants')).assistants,
   /** Save a new assistant. */
@@ -88,8 +91,8 @@ export const assistantApi = (http: HttpRef) => ({
   /** Change the instructions for future turns. */
   update: (id: string, body: AssistantDefinition) => http().request<Assistant>('PUT', path(id), body),
   /** Change one assistant's model without interrupting its device or contact memory. */
-  setModel: (id:string, model: NonNullable<AssistantDefinition['model']> | null) => http().request<Assistant>('PATCH',path(id)+'/model',{model}),
-  ...conversations(http),
+  setModel: (id: string, model: NonNullable<AssistantDefinition['model']> | null) =>
+    http().request<Assistant>('PATCH', path(id) + '/model', { model }),
   /** Remove this assistant and its messages. */
   remove: (id: string) => http().request<void>('DELETE', path(id)),
 });
@@ -104,4 +107,12 @@ const conversations = (http: HttpRef) => ({
   /** Erase a contact's conversation. */
   forget: (id: string, contact: string) =>
     http().request<void>('DELETE', path(id) + '/contacts/' + segment(contact, 'contact')),
+});
+
+/** Project credentials stay in the calling application. */
+export const assistantApi = (http: HttpRef) => ({
+  ...definitions(http),
+  ...skills(http),
+  ...conversations(http),
+  ...gateways(http),
 });
