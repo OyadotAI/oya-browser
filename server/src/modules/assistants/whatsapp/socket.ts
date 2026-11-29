@@ -1,5 +1,6 @@
 /** One browserless WhatsApp Web connection for incoming direct conversations. */
 import makeWASocket, { DisconnectReason, Browsers, normalizeMessageContent } from 'baileys';
+import { senderPhone } from './policy.ts';
 import { authentication } from './auth.ts';
 import { update, qrState, register, revoke } from './store.ts';
 import { MS_PER_SECOND } from '../../../platform/constants.ts';
@@ -34,6 +35,7 @@ function submitDirect(d, key, contact, text) {
   return submit(d.project, d.id, 'whatsapp', { contact, address, messageId: key.id, text }, undefined, {
     ...d,
     senderLid,
+    phone: senderPhone(key.remoteJid) || (senderLid && senderPhone(key.remoteJidAlt)),
   });
 }
 /** Reflect pairing, readiness and disconnect without exposing protocol errors or identifiers. */

@@ -5,18 +5,21 @@ import { control } from '../../control/service.ts';
 import { pack, unpack } from '../records.ts';
 import { mayRead } from '../calendar/store.ts';
 import { deviceEvent } from './observers.ts';
+import { permits } from './policy.ts';
 import { current } from './store.ts';
 
 /** Enqueue the reply in the same transaction as memory and the completed turn. */
 export async function outbox(tx, turn, reply, observeDelivery = false) {
   if (turn.channel !== 'whatsapp' || !reply || !turn.address) return;
-  const { id, project, assistant, generation } = turn;
   const sequence = await nextSequence(tx, turn);
   if (!sequence) return;
   const value = pack('wa-reply', turn, reply);
-  const origin = { id, project, assistant, generation, address: turn.address, calendarFence: turn.calendarFence };
-  writeDelivery(tx, origin, sequence, value, observeDelivery);
+  writeDelivery(tx, deliveryOrigin(turn), sequence, value, observeDelivery);
   return true;
+}
+/** Carry only routing fields and the sealed identity into the pending delivery. */
+function deliveryOrigin({ id, project, assistant, generation, senderPhone, address, calendarFence }) {
+  return { id, project, assistant, generation, senderPhone, address, calendarFence };
 }
 /** Use a stable provider message ID across local acknowledgement recovery. */
 function writeDelivery(tx, origin, sequence, value, observeDelivery) {
@@ -27,14 +30,24 @@ function writeDelivery(tx, origin, sequence, value, observeDelivery) {
 }
 /** Reserve the outbound send before contacting WhatsApp. A process crash leaves it uncertain. */
 async function reserve(tx, d, id) {
-  await current(tx, d);
+  await tx.lock('assistant', d.id);
+  const device = await current(tx, d);
   const row = await tx.get('assistant_delivery', id);
   if (row?.state !== 'queued' || row.assistant !== d.id || row.generation !== d.generation) return null;
-  if (row.calendarFence && !(await mayRead(tx, row.calendarFence))) {
-    await tx.delete('assistant_delivery', id);
-    return null;
-  }
+  if (!(await deliverable(tx, device, row))) return dropQueued(tx, id);
   return tx.put('assistant_delivery', id, { ...row, owner: d.token, state: 'unknown' });
+}
+/** Suppress a queued send permanently when its authorization no longer holds. */
+async function dropQueued(tx, id) {
+  await tx.delete('assistant_delivery', id);
+  return null;
+}
+/** Recheck both the sender policy and any outstanding private calendar permission. */
+async function deliverable(tx, device, row) {
+  return (
+    permits(await tx.get('assistant', device.id), device, row) &&
+    (!row.calendarFence || (await mayRead(tx, row.calendarFence)))
+  );
 }
 /** A successful library submission leaves a provider receipt, independently of read receipts. */
 async function deliver(d, socket, id) {

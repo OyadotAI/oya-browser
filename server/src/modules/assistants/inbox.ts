@@ -6,7 +6,7 @@ import { clearCalendars, calendarCommand, calendarIntent, revokeExisting } from 
 import { privateChannelHelp } from './calendar/apps.ts';
 import { resultPayload, digest, owned, pack, unpack, field, missing } from './records.ts';
 import { destination, linkReply } from './identity.ts';
-import { current, outbox } from './whatsapp/index.ts';
+import { current, outbox, permits } from './whatsapp/index.ts';
 import { accepted } from './dispatch.ts';
 import { admit } from './admission.ts';
 import { LIMITS, RECEIPT_TTL_MS } from './constants.ts';
@@ -37,7 +37,9 @@ function receiptText(row) {
 }
 /** Store the message before acknowledging it, even when another replica owns the contact. */
 export function submit(project, assistant, channel, body, store = control().store, device = null) {
-  return store.transact((tx) => submitTurn(tx, project, assistant, channel, body, device)).then(accepted);
+  return store
+    .transact((tx) => submitTurn(tx, project, assistant, channel, body, device))
+    .then((row) => row && accepted(row));
 }
 /** Validate and persist the sender envelope under the assistant lock. */
 export async function submitTurn(tx, project, assistant, channel, body, device = null) {
@@ -45,10 +47,10 @@ export async function submitTurn(tx, project, assistant, channel, body, device =
   const contact = field(body, 'contact', LIMITS.contact);
   const thread = threadKey(project, assistant, device?.generation || channel, contact);
   const id = digest(thread, field(body, 'messageId', LIMITS.contact));
-  await lockAssistant(tx, project, assistant);
+  const agent = await lockAssistant(tx, project, assistant);
   const row = { id, project, assistant, identity: thread, channel };
-  const address = device ? await addressOf(tx, device, row, body.address || contact) : {};
-  return accept(tx, { ...row, ...address }, text);
+  const address = device ? await addressOf(tx, device, row, body.address || contact, agent) : {};
+  return address ? accept(tx, { ...row, ...address }, text) : null;
 }
 /** Resolve a verified identity only after deduplicating by its original channel. */
 async function accept(tx, input, text) {
@@ -165,9 +167,11 @@ async function unlink(tx, project, target) {
 }
 
 /** Bind received and outbound messages to the verified linked device. */
-async function addressOf(tx, device, row, contact) {
-  await current(tx, device);
+async function addressOf(tx, device, row, contact, agent) {
+  const live = await current(tx, device);
+  const senderPhone = device.phone ? pack('wa-sender', row, device.phone) : undefined;
+  if (!permits(agent, live, { ...row, senderPhone })) return null;
   const calendarIdentity =
     device.senderLid && digest(row.project, row.assistant, device.generation, 'wa-lid', device.senderLid);
-  return { generation: device.generation, calendarIdentity, address: pack('wa-address', row, contact) };
+  return { generation: device.generation, senderPhone, calendarIdentity, address: pack('wa-address', row, contact) };
 }

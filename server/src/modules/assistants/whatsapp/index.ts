@@ -7,6 +7,8 @@ import { PRESENCE_MS } from '../constants.ts';
 import { acquire, current } from './store.ts';
 import { RECOVERY_MS } from '../constants.ts';
 export { connect, disconnect, status, current } from './store.ts';
+export { readPolicy, savePolicy, permits } from './policy.ts';
+import { permits } from './policy.ts';
 export { outbox } from './outbox.ts';
 
 /** Reopen a lost PostgreSQL listener on the next existing recovery scan. */
@@ -105,9 +107,11 @@ async function presence(turn, mode) {
 /** Check durable ownership before emitting an advisory chat signal. */
 function canSignal(owner, turn, mode) {
   return control().store.transact(async (tx) => {
-    await current(tx, owner.device);
+    await tx.lock('assistant', turn.assistant);
+    const device = await current(tx, owner.device);
     const row = await tx.get('assistant_turn', turn.id);
-    return !!row && (mode === 'paused' || row.state === 'running');
+    if (!row || (mode !== 'paused' && row.state !== 'running')) return false;
+    return permits(await tx.get('assistant', turn.assistant), device, row);
   });
 }
 /** Refresh WhatsApp's short-lived composing signal until work completes. */

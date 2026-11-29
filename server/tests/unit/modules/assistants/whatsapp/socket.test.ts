@@ -7,12 +7,14 @@ const { control } = await import('../../../../../src/modules/control/service.ts'
 const { create } = await import('../../../../../src/modules/assistants/records.ts');
 const { connect, acquire, disconnect } = await import('../../../../../src/modules/assistants/whatsapp/store.ts');
 const { authentication } = await import('../../../../../src/modules/assistants/whatsapp/auth.ts');
+const { savePolicy } = await import('../../../../../src/modules/assistants/whatsapp/policy.ts');
 const { incoming } = await import('../../../../../src/modules/assistants/whatsapp/socket.ts');
 const { flush } = await import('../../../../../src/modules/assistants/whatsapp/outbox.ts');
 const { processThread } = await import('../../../../../src/modules/assistants/worker.ts');
 const svc = control();
 const p = (await svc.project('wa-test')).id;
 const { id } = await create(p, { name: 'Muse', instructions: 'Be brief' });
+await savePolicy(p, id, { mode: 'all', numbers: [] });
 await connect(p, id);
 const device = await acquire(await svc.store.get('assistant_device', id), 'first-owner');
 it('restores binary auth keys and permits one owner at a time', async () => {
@@ -79,6 +81,7 @@ it('keeps Signal session diagnostics out of both worker output streams', async (
 it('binds calendar commands and replies to the verified sender when a phone number is reassigned', async () => {
   const project = (await svc.project('calendar-lids')).id;
   const a = await create(project, { name: 'Calendar', instructions: 'Brief', connections: ['googlecalendar'] });
+  await savePolicy(project, a.id, { mode: 'all', numbers: [] });
   await connect(project, a.id);
   const d = await acquire(await svc.store.get('assistant_device', a.id), 'owner');
   const phone = '15555550123@s.whatsapp.net';
@@ -126,6 +129,7 @@ it('binds calendar commands and replies to the verified sender when a phone numb
 it('reconciles an abandoned send on the same socket without resending the message', async (t) => {
   const project = (await svc.project('same-owner-recovery')).id;
   const a = await create(project, { name: 'Assistant', instructions: 'Brief' });
+  await savePolicy(project, a.id, { mode: 'all', numbers: [] });
   await connect(project, a.id);
   const d = await acquire(await svc.store.get('assistant_device', a.id), 'owner');
   const { submit } = await import('../../../../../src/modules/assistants/inbox.ts');

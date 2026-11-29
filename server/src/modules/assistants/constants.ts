@@ -1,6 +1,8 @@
 /** Bounds on hosted assistant definitions and queued text turns. */
 export const LIMITS = {
   name: 100,
+  allowedPhones: 250,
+  phoneText: 64,
   instructions: 8000,
   contact: 200,
   text: 8000,

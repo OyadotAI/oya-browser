@@ -88,7 +88,15 @@ it('revokes on inbound disconnect before a pending lookup can publish and hides 
   const store = control().store,
     project = (await control().project('privacy-fixture')).id;
   const a = await create(project, { name: 'Calendar', instructions: 'Text briefly', connections: ['googlecalendar'] });
-  const d = { id: a.id, project, generation: 'linked', token: 'owner', until: Date.now() + 60000, state: 'ready' };
+  const d = {
+    id: a.id,
+    project,
+    generation: 'linked',
+    token: 'owner',
+    until: Date.now() + 60000,
+    registered: true,
+    state: 'ready',
+  };
   await store.transact((tx) => tx.put('assistant_device', d.id, d));
   const send = (text, id) =>
     submit(
@@ -165,6 +173,7 @@ it('redacts a private calendar request throughout lease recovery', async () => {
     generation: 'calendar',
     token: 'owner',
     until: Date.now() + 60000,
+    registered: true,
     state: 'ready',
   };
   await store.transact((tx) => tx.put('assistant_device', d.id, d));

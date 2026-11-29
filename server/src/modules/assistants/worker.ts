@@ -11,7 +11,7 @@ import {
   enabled,
 } from './constants.ts';
 import { pack, unpack, view, resultPayload } from './records.ts';
-import { outbox, notifyDevice, typing, startDevices, stopDevices } from './whatsapp/index.ts';
+import { permits, outbox, notifyDevice, typing, startDevices, stopDevices } from './whatsapp/index.ts';
 import { dispatch } from './dispatch.ts';
 import { recoverLookups } from './browser.ts';
 import { calendarIntent, calendarReply, mayRead, recoverCalendars } from './calendar/store.ts';
@@ -272,10 +272,11 @@ function drainActive() {
 /** Fence replies and model admission against unlink and device replacement. */
 async function activeDevice(tx, turn) {
   if (turn.channel !== 'whatsapp') return true;
+  await tx.lock('assistant', turn.assistant);
+  if ((await tx.get('assistant_device', turn.assistant))?.generation !== turn.generation) return false;
+  await tx.lock('assistant_device', turn.assistant);
   const d = await tx.get('assistant_device', turn.assistant);
-  if (d?.generation !== turn.generation) return false;
-  await tx.lock('assistant_device', d.id);
-  return (await tx.get('assistant_device', d.id))?.generation === turn.generation;
+  return d?.generation === turn.generation && permits(await tx.get('assistant', turn.assistant), d, turn);
 }
 
 /** Recovery rechecks any unfinished database claim. */

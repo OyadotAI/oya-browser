@@ -71,6 +71,7 @@ const newDevice = (project, id) => ({
   assistant: id,
   project,
   generation: randomUUID(),
+  privateByDefault: true,
   startedAt: Date.now(),
   pairUntil: Date.now() + WA_PAIR_MS,
   state: 'pairing',
@@ -96,5 +97,5 @@ export const revoke = (d) =>
 export const register = (d, state) =>
   update(d, (row) => {
     if (!row.registered && row.pairUntil <= Date.now()) throw missing();
-    return { state, registered: true, qr: null };
+    return { state, registered: true, qr: null, privateByDefault: row.privateByDefault ?? !row.registered };
   });
