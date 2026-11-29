@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+## [1.0.296](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.296) · 2026-11-29
+
 ### Added
 
 - Added managed text assistants with per-contact memory, a model picker, and public web lookups through Oya Browser. Builders can list, edit, and delete assistants, attach reusable project skills, choose plugins, and enable contact-owned Google Calendar connections through Composio. Assistants accept WhatsApp, webhook, SDK and dashboard test messages.
