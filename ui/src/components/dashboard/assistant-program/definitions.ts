@@ -9,6 +9,7 @@ export interface Step {
   /** Required named arguments. */ inputs: string[];
   /** Selects how this tool executes. */ kind: 'function' | 'workflow';
   /** Synchronous function body. */ code?: string;
+  /** Optional attached JSON preserved when the builder edits a saved function. */ data?: unknown;
   /** Ordered calls to other functions. */ steps?: Step[];
 }
 /** Assistant-owned event handlers and tool definitions. */ export interface Program {

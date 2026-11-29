@@ -5,17 +5,21 @@ import { newQuickJSWASMModuleFromVariant } from 'quickjs-emscripten-core';
 import { PROGRAM_LIMIT as limit } from './constants.ts';
 
 /** Encode source and data as strings so only QuickJS parses or executes the builder's function. */
-function expression({ code, input, compile, capture, observer }) {
-  const fn = 'Function("input","console",' + JSON.stringify('"use strict";\n' + code) + ')';
+function expression({ code, input, compile, capture, observer, data, hasData }) {
+  const params = hasData ? '"input","console","data",' : '"input","console",';
+  const fn = 'Function(' + params + JSON.stringify('"use strict";\n' + code) + ')';
   if (compile) return fn + ' && "true"';
-  const data = 'JSON.parse(' + JSON.stringify(JSON.stringify(input)) + ')';
+  const args = guestJson(input);
+  const extra = hasData ? ', ' + guestJson(data) : '';
   const log = capture ? recorder : '() => {}';
-  return invocation(fn, data, log, observer);
+  return invocation(fn, args, log, observer, extra);
 }
+/** Parse attached data inside the isolated guest, separately from code and model arguments. */
+const guestJson = (value) => 'JSON.parse(' + JSON.stringify(JSON.stringify(value)) + ')';
 /** Serialize outputs in the guest before crossing its memory boundary. */
-function invocation(fn, data, log, observer) {
+function invocation(fn, data, log, observer, extra) {
   return `(() => { const logs = [], encode = JSON.stringify; const log = ${log};
-    try { const value = ${fn}(${data}, Object.freeze({log, info: log, warn: log, error: log, debug: log}));
+    try { const value = ${fn}(${data}, Object.freeze({log, info: log, warn: log, error: log, debug: log})${extra});
     if (value && typeof value.then === 'function') throw Error();
     const output = ${observer ? 'null' : 'encode(value)'};
     if (output && output.length > ${limit.output}) throw Error();

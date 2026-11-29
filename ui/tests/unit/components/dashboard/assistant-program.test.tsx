@@ -1,5 +1,7 @@
 /** Exercise editing, sample runs, and catalog paging through the same dashboard components. */
-import { afterEach, it, expect, vi } from 'vitest';
+import { EditorView } from '@codemirror/view';
+import { redo, undo } from '@codemirror/commands';
+import { afterAll, beforeAll, afterEach, it, expect, vi } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import AssistantTester from '@/components/dashboard/assistant-tester';
@@ -11,7 +13,28 @@ vi.mock('@/lib/api-client', async (actual) => ({
   ...(await actual<typeof import('@/lib/api-client')>()),
   api: vi.fn(),
 }));
+// jsdom has no text layout. Give CodeMirror empty range geometry for its animation-frame measurements.
+beforeAll(() => {
+  Object.defineProperties(Range.prototype, {
+    getClientRects: { configurable: true, value: () => [] },
+    getBoundingClientRect: { configurable: true, value: () => new DOMRect() },
+  });
+});
+afterAll(() => {
+  Reflect.deleteProperty(Range.prototype, 'getClientRects');
+  Reflect.deleteProperty(Range.prototype, 'getBoundingClientRect');
+});
 const mock = vi.mocked(api);
+/** Read the mounted JavaScript editor through its accessible field name. */
+async function scriptEditor() {
+  const field = await screen.findByRole('textbox', { name: 'JavaScript function body' });
+  return EditorView.findFromDOM(field)!;
+}
+/** Simulate a multiline source edit at the same transaction boundary as typing or pasting. */
+async function enterScript(text: string) {
+  const view = await scriptEditor();
+  act(() => view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } }));
+}
 const eventCatalog = [
   {
     name: 'message.received',
@@ -101,14 +124,11 @@ it('restores unsaved JavaScript when the same project returns to an assistant', 
   );
   const view = render(editor('one'));
   await user.click(await screen.findByRole('button', { name: 'Add function' }));
-  await user.clear(screen.getByLabelText('JavaScript function body'));
-  await user.type(screen.getByLabelText('JavaScript function body'), 'return input;');
+  await enterScript('return input;');
   view.rerender(editor('two'));
   expect(await screen.findByRole('button', { name: 'Add function' })).toBeTruthy();
   view.rerender(editor('one'));
-  expect(((await screen.findByLabelText('JavaScript function body')) as HTMLTextAreaElement).value).toBe(
-    'return input;',
-  );
+  expect((await scriptEditor()).state.doc.toString()).toBe('return input;');
 });
 
 it('shows app logos and preserves keyboard selection when a search hides Calendar', async () => {
@@ -273,4 +293,118 @@ it('clicks the whole Jira row before OAuth setup and saves its selection across 
   await userEvent.type(screen.getByRole('searchbox'), 'xyz');
   await screen.findByText('No matching connections.');
   expect(new FormData(screen.getByRole('form') as HTMLFormElement).getAll('connections')).toEqual(['jira']);
+});
+
+it('preserves attached data while editing the function in the dashboard', async () => {
+  const tool = {
+    kind: 'function',
+    name: 'lookup',
+    description: 'Lookup',
+    inputs: [],
+    code: 'return data;',
+    data: [['Bath']],
+  };
+  mock.mockImplementation(async (_path, options) => ({
+    program: options?.body ? (options.body as { program: unknown }).program : { tools: [tool], events: {} },
+    revision: options?.method === 'PUT' ? 1 : 0,
+    eventCatalog,
+  }));
+  const user = userEvent.setup();
+  render(<Workspace apiKey="fixture" id="attachment" readOnly={false} tab="Tools" />);
+  await enterScript('return data.length;');
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(await screen.findByText('Changes saved.')).toBeTruthy();
+  expect(mock).toHaveBeenCalledWith(
+    '/assistants/attachment/program',
+    expect.objectContaining({
+      method: 'PUT',
+      body: { revision: 0, program: { events: {}, tools: [{ ...tool, code: 'return data.length;' }] } },
+    }),
+  );
+});
+
+it('shows JavaScript tokens and isolates undo when switching handlers or discarding changes', async () => {
+  const code = '// a comment\nconst message = "hello";\nreturn message;';
+  const catalog = [...eventCatalog, { ...eventCatalog[0], name: 'turn.started', label: 'Turn started' }];
+  mock.mockResolvedValue({
+    eventCatalog: catalog,
+    revision: 1,
+    program: { events: { 'message.received': code, 'turn.started': 'return 2;' }, tools: [] },
+  });
+  const user = userEvent.setup();
+  render(<Workspace apiKey="fixture" id="switch" readOnly={false} tab="Events" />);
+  const view = await scriptEditor();
+  for (const token of ['comment', 'keyword', 'string']) expect(view.dom.querySelector('.tok-' + token)).toBeTruthy();
+  await enterScript('return 1;');
+  await user.selectOptions(screen.getByRole('combobox'), 'turn.started');
+  const next = await scriptEditor();
+  expect(next.state.doc.toString()).toBe('return 2;');
+  expect(undo(next)).toBe(false);
+  await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+  await user.selectOptions(screen.getByRole('combobox'), 'message.received');
+  await enterScript('return 3;');
+  await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+  expect((await scriptEditor()).state.doc.toString()).toBe(code);
+  expect(undo(await scriptEditor())).toBe(false);
+  expect((screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it.each(['Tools', 'Events'] as const)('keeps the %s viewer editor focusable and read-only', async (tab) => {
+  const tool = { name: 'example', kind: 'function', code: 'return true;', description: 'Example', inputs: [] };
+  mock.mockResolvedValue({
+    eventCatalog,
+    revision: 1,
+    program: { events: { 'message.received': 'return true;' }, tools: [tool] },
+  });
+  render(<Workspace apiKey="fixture" id="inspect" readOnly tab={tab} />);
+  const view = await scriptEditor();
+  expect(view.state.readOnly).toBe(true);
+  expect(view.contentDOM.contentEditable).not.toBe('true');
+  expect(view.contentDOM.tabIndex).toBe(0);
+  expect(view.contentDOM.getAttribute('aria-readonly')).toBe('true');
+  expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+});
+
+it.each(['Events', 'Tools'] as const)(
+  'locks the %s editor during save and restores the draft on failure',
+  async (tab) => {
+    const fn = { name: 'example', kind: 'function', code: 'return 1;', description: 'Example', inputs: [] };
+    const saved = { revision: 1, eventCatalog, program: { tools: [fn], events: { 'message.received': 'return 1;' } } };
+    let rejectSave!: (e: Error) => void;
+    mock.mockImplementation(async (_path, options) =>
+      options?.method === 'PUT'
+        ? new Promise((_resolve, reject) => {
+            rejectSave = reject;
+          })
+        : saved,
+    );
+    render(<Workspace apiKey="fixture" id="pending" readOnly={false} tab={tab} />);
+    await enterScript('return 3;');
+    const view = await scriptEditor();
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(view.state.readOnly).toBe(true);
+    await act(async () => rejectSave(new Error('Save interrupted')));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(view.state.readOnly).toBe(false);
+    expect(view.state.doc.toString()).toBe('return 3;');
+  },
+);
+
+it('keeps undo while renaming a function and clears redo when discarding an undone edit', async () => {
+  const tool = { name: 'first', kind: 'function', code: 'return 1;', inputs: [], description: 'First' };
+  mock.mockResolvedValue({ revision: 1, eventCatalog, program: { tools: [tool], events: {} } });
+  const user = userEvent.setup();
+  render(<Workspace apiKey="fixture" id="rename" readOnly={false} tab="Tools" />);
+  await enterScript('return 42;');
+  const view = await scriptEditor();
+  await user.type(screen.getByLabelText('Tool name'), '_renamed');
+  expect(await scriptEditor()).toBe(view);
+  act(() => {
+    expect(undo(view)).toBe(true);
+  });
+  expect(view.state.doc.toString()).toBe(tool.code);
+  await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+  const restored = await scriptEditor();
+  expect(redo(restored)).toBe(false);
+  expect(restored.state.doc.toString()).toBe(tool.code);
 });

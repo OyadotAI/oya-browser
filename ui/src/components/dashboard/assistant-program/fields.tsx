@@ -1,6 +1,7 @@
 /** Author JavaScript event handlers and model-callable tools. */
 import { WELCOME, type EventContract, type Program, type Tool } from './definitions';
 import { workflowInputs } from './workflow';
+import { ScriptField } from './script-field';
 import { ToolEditor } from './tool-editor';
 const JSON_INDENT = 2;
 const button = 'btn-ghost min-h-11 justify-self-start';
@@ -10,11 +11,12 @@ interface EventProps {
   /** Current unsaved assistant program. */ draft: Program;
   /** Apply an edit to the owning draft. */ change: (p: Program) => void;
   /** Allow inspection without changing the definition. */ readonly: boolean;
+  /** Prevent edits during a save while keeping operator controls visible. */ busy: boolean;
   /** Display or callable name used to identify this entry. */ name: string;
   /** Choose the active definition in the editor. */ select: (n: string) => void;
 }
 /** Edit the selected lifecycle handler. */
-export function Events({ draft, change, readonly, select, name, catalog }: EventProps) {
+export function Events({ draft, change, readonly, busy, select, name, catalog }: EventProps) {
   const event = catalog.find((e) => e.name === name);
   if (!event) return <p role="status">Event definitions are unavailable. Refresh the dashboard to reload them.</p>;
   const code = draft.events[name];
@@ -30,16 +32,7 @@ export function Events({ draft, change, readonly, select, name, catalog }: Event
       <Contract event={event} showSample={code === undefined || readonly} />
       {code !== undefined ? (
         <>
-          <label className="grid gap-2">
-            JavaScript function body
-            <textarea
-              className="field min-h-36 p-3 font-mono"
-              value={code}
-              readOnly={readonly}
-              spellCheck={false}
-              onChange={(e) => update(e.target.value)}
-            />
-          </label>
+          <ScriptField key={name} value={code} readOnly={readonly || busy} onChange={update} />
           {!readonly && (
             <button className={button} onClick={() => update()}>
               Remove function
@@ -101,6 +94,8 @@ function Picker({ catalog, draft, select, name }: Pick<EventProps, 'catalog' | '
 }
 /** Choose or add a model-callable tool without overwriting definitions. */
 interface ToolProps {
+  /** Select the first remaining tool with fresh editor history after deletion. */ reset: () => void;
+  /** Lock code during an in-flight revision save. */ busy: boolean;
   /** Current unsaved assistant program. */ draft: Program;
   /** Position of the selected tool. */ index: number;
   /** Choose the active definition in the editor. */ select: (i: number) => void;
@@ -131,6 +126,8 @@ export function Tools(props: ToolProps) {
         <>
           <fieldset className="min-w-0 border-t border-border pt-5" disabled={readonly}>
             <ToolEditor
+              key={index}
+              readOnly={readonly || props.busy}
               tool={tool}
               required={workflowInputs(tool, draft.tools)}
               functions={draft.tools.filter((t) => t.kind === 'function' && t.name).map((t) => t.name)}
@@ -142,7 +139,7 @@ export function Tools(props: ToolProps) {
               className={button}
               onClick={() => {
                 save(draft.tools.filter((_, i) => i !== index));
-                select(0);
+                props.reset();
               }}
             >
               Remove tool

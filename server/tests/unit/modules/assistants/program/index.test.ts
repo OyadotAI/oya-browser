@@ -277,3 +277,24 @@ it('keeps larger inferred unions usable for existing workflows with individually
   await saveProgram(project, id, { program, revision: 0 });
   assert.equal((await previewProgram(project, id, { program, kind: 'tool', name: flow.name, input })).output, 'i');
 });
+
+it('saves bounded function data and isolates it from arguments, other functions and later calls', async () => {
+  const { id } = await create(project, base);
+  const data = { cities: ['Bath'], filler: 'a'.repeat(85_000) };
+  const tool = { ...fn, data, code: 'return {name: data.cities.pop() + input.name};' };
+  const other = { ...fn, name: 'old', code: 'const data = input; return data;' };
+  const testProgram = { events: {}, tools: [tool, other, welcome] };
+  const saved = await saveProgram(project, id, { revision: 0, program: testProgram });
+  assert.deepEqual(saved.program.tools[0].data, data);
+  const run = (name) =>
+    previewProgram(project, id, { program: testProgram, kind: 'tool', name, input: { name: ' Spa', data: {} } });
+  assert.deepEqual((await run('hello')).output, { name: 'Bath Spa' });
+  assert.deepEqual((await run('welcome')).output, { name: 'BathBath Spa' });
+  assert.deepEqual((await run('old')).output, { name: ' Spa', data: {} });
+  const tooLarge = { ...tool, data: 'é'.repeat(70_000) };
+  await assert.rejects(
+    saveProgram(project, id, { revision: 1, program: { events: {}, tools: [tooLarge] } }),
+    /data exceeds/,
+  );
+  assert.equal((await readProgram(project, id)).revision, 1);
+});

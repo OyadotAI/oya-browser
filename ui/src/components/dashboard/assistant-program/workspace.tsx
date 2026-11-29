@@ -52,6 +52,11 @@ function Panels({ state, draft, path, apiKey, readOnly, tab }: PanelsProps) {
   const [event, chooseEvent] = useState('message.received');
   const [samples] = useState(() => new Map<string, string>());
   const [index, chooseTool] = useState(0);
+  const [generation, setGeneration] = useState(0);
+  const reset = () => {
+    chooseTool(0);
+    setGeneration((n) => n + 1);
+  };
 
   const catalog = state.saved?.eventCatalog || [];
   const contract = catalog.find((e) => e.name === event);
@@ -59,20 +64,14 @@ function Panels({ state, draft, path, apiKey, readOnly, tab }: PanelsProps) {
   const fields = tool ? workflowInputs(tool, draft.tools) : new Map<string, string[]>();
   const isEvent = tab === 'Events';
   const name = isEvent ? event : tool?.name;
+  const editorProps = { draft, change: state.set, busy: state.busy, readonly: readOnly };
 
   return (
     <fieldset disabled={state.busy} className="grid min-w-0 gap-4">
       {isEvent ? (
-        <Events
-          catalog={catalog}
-          draft={draft}
-          change={state.set}
-          name={event}
-          select={chooseEvent}
-          readonly={readOnly}
-        />
+        <Events key={generation} {...editorProps} catalog={catalog} name={event} select={chooseEvent} />
       ) : (
-        <Tools draft={draft} change={state.set} index={index} select={chooseTool} readonly={readOnly} />
+        <Tools key={generation} {...editorProps} reset={reset} index={index} select={chooseTool} />
       )}
       {!readOnly && name && (!isEvent || Object.hasOwn(draft.events, event)) && (
         <PreviewPanel
@@ -87,7 +86,7 @@ function Panels({ state, draft, path, apiKey, readOnly, tab }: PanelsProps) {
           sample={isEvent ? contract?.sample || {} : toolSample([...fields.keys()])}
         />
       )}
-      {!readOnly && <SaveBar state={state} reset={() => chooseTool(0)} />}
+      {!readOnly && <SaveBar state={state} reset={reset} />}
     </fieldset>
   );
 }

@@ -1,9 +1,11 @@
 /** Author a named model function or a linear workflow using the assistant's own functions. */
+import { ScriptField } from './script-field';
 import { useRef } from 'react';
 import { ArrowUp, ArrowDown, Plus, Trash2 } from 'lucide-react';
 import { brokenSource, reorder } from './workflow';
 import type { Step, Tool } from './definitions';
 /** State and callbacks supplied by the owning editor. */ interface Props {
+  /** Lock the JavaScript field for viewing or while saving. */ readOnly: boolean;
   /** Public workflow arguments and their consuming steps. */ required: Map<string, string[]>;
   /** Named function or workflow selected for execution. */ tool: Tool;
   /** Names of functions eligible for workflow steps. */ functions: string[];
@@ -177,16 +179,12 @@ export function ToolEditor(props: Props) {
       {tool.kind === 'workflow' ? (
         <Steps {...props} />
       ) : (
-        <label className="grid gap-2">
-          JavaScript function body
-          <span className="text-sm text-text-muted">Read named arguments from input. Return a JSON value.</span>
-          <textarea
-            className="field min-h-36 p-3 font-mono"
-            spellCheck={false}
-            value={tool.code}
-            onChange={(e) => change({ ...tool, code: e.target.value })}
-          />
-        </label>
+        <ScriptField
+          help="Read named arguments from input. Return a JSON value."
+          value={tool.code ?? ''}
+          readOnly={props.readOnly}
+          onChange={(code) => change({ ...tool, code })}
+        />
       )}
     </div>
   );

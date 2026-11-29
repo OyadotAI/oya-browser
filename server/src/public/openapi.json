@@ -6134,6 +6134,9 @@
                         "function"
                       ]
                     },
+                    "data": {
+                      "description": "Optional function-owned JSON reference data. The isolated function receives a fresh copy as data; the model receives only the returned result. Aggregate limit 131072 UTF-8 JSON bytes per program."
+                    },
                     "code": {
                       "type": "string"
                     }

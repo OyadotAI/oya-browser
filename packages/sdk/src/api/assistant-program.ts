@@ -37,6 +37,7 @@ export type AssistantTool = ToolDefinition &
   (
     | {
         /** Selects the execution contract. */ kind: 'function';
+        /** Optional JSON reference data supplied only to this function as the data argument. */ data?: unknown;
         /** Synchronous JavaScript body evaluated in isolation. */ code: string;
       }
     | {

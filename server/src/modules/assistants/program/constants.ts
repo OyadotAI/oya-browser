@@ -7,6 +7,8 @@ export const PROGRAM_LIMIT = {
   description: 300,
   source: 4_000,
   definition: 48_000,
+  /** Aggregate UTF-8 JSON bytes available for function-owned read-only reference data. */
+  attachmentBytes: 131_072,
   input: 24_000,
   output: 8_000,
   envelope: 64_000,

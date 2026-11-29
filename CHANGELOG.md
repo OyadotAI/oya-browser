@@ -6,6 +6,11 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+### Added
+
+- Edit assistant event handlers and JavaScript tools with syntax highlighting, line numbers, bracket matching and undo in the dashboard.
+- Attach JSON reference data to assistant functions through the API or SDK. Functions can search their attached data and return selected results to the conversation.
+
 ## [1.0.298](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.298) · 2026-11-29
 
 ### Added

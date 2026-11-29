@@ -48,7 +48,7 @@ function tool(t, index) {
   if (!object(t) || !['function', 'workflow'].includes(t.kind)) invalid('Choose a function or workflow.');
   const base = contract(t, index);
   return t.kind === 'function'
-    ? { ...base, code: text(t.code, limit.source, 'JavaScript') }
+    ? { ...base, code: text(t.code, limit.source, 'JavaScript'), ...(Object.hasOwn(t, 'data') && { data: t.data }) }
     : { ...base, steps: steps(t.steps) };
 }
 /** Validate the shared model-facing contract for either tool kind. */
@@ -67,9 +67,20 @@ export function definition(raw) {
 }
 /** Bound the whole draft even when only testing a single dependency chain. */
 function checkEnvelope(raw) {
-  if (!object(raw) || !object(raw.events) || JSON.stringify(raw).length > limit.definition)
-    invalid('Invalid assistant program.');
-  array(raw.tools, limit.tools);
+  if (!object(raw) || !object(raw.events)) invalid('Invalid assistant program.');
+  const tools = array(raw.tools, limit.tools);
+  const budget = { bytes: 0 };
+  const metadata = tools.map((t) => executableFields(t, budget));
+  if (JSON.stringify({ ...raw, tools: metadata }).length > limit.definition) invalid('Invalid assistant program.');
+}
+/** Count only explicit function attachments against their own budget; all remaining fields retain the executable limit. */
+function executableFields(tool, budget) {
+  if (!object(tool) || !Object.hasOwn(tool, 'data')) return tool;
+  if (tool.kind !== 'function') invalid('Only functions can have attached data.');
+  const { data, ...fields } = tool;
+  budget.bytes += Buffer.byteLength(JSON.stringify(data));
+  if (budget.bytes > limit.attachmentBytes) invalid('Attached function data exceeds the program limit.');
+  return fields;
 }
 /** A sample can run while unrelated tools are still being written. Saving validates the full registry. */
 export function previewDefinition(raw, kind, target) {
@@ -109,9 +120,10 @@ function registry(raw) {
 }
 /** Compile every body without invoking it; an invalid draft never replaces a working definition. */
 export async function compile(program) {
-  const codes = [
-    ...Object.values(program.events),
-    ...program.tools.filter((t) => t.kind === 'function').map((t) => t.code),
-  ];
-  if (codes.length) await sandbox(codes.map((code) => ({ code, compile: true }))).catch((e) => invalid(e.message));
+  const events = Object.values(program.events).map((code) => ({ code, compile: true }));
+  const functions = program.tools.filter((t) => t.kind === 'function').map(compileItem);
+  const items = [...events, ...functions];
+  if (items.length) await sandbox(items).catch((e) => invalid(e.message));
 }
+/** Compile with the data parameter only for functions that declare an attachment. */
+const compileItem = (t) => ({ code: t.code, compile: true, hasData: Object.hasOwn(t, 'data') });

@@ -18,20 +18,21 @@ function inputs(tool, input, source = '') {
   if (!object(input)) invalid(tool.name + ' needs a JSON object' + source + '.');
 }
 /** Record an actual step result for previews. Normal channel messages never receive traces. */
-async function step(trace, name, code, input, signal?: AbortSignal, observer = false) {
+async function step(trace, fn, input, signal?: AbortSignal, observer = false) {
   bounded(input);
   try {
-    return await evaluated(trace, name, code, input, signal, observer);
+    return await evaluated(trace, fn, input, signal, observer);
   } catch (e) {
     const detail = previewing(trace) ? { input, ...(e.logs?.length && { logs: e.logs }) } : {};
-    trace.push({ name, status: 'failed', error: e.message, ...detail });
+    trace.push({ name: fn.name, status: 'failed', error: e.message, ...detail });
     throw e;
   }
 }
 /** Keep guest output and console lines only in authenticated draft samples. */
-async function evaluated(trace, name, code, input, signal, observer) {
+async function evaluated(trace, fn, input, signal, observer) {
   const capture = previewing(trace);
-  const item = { code, input, capture, event: name.includes('.'), observer };
+  const { name, code, data } = fn;
+  const item = { code, input, capture, event: name.includes('.'), observer, data, hasData: Object.hasOwn(fn, 'data') };
   const [{ output, logs, error }] = await sandbox([item], signal);
   if (error) throw Object.assign(Error(error), { logs });
   trace.push({ name, status: 'completed', ...(capture && { input, output }), ...(logs?.length && { logs }) });
@@ -73,7 +74,7 @@ async function functionStep(fn, input, trace, index, source, signal?: AbortSigna
     trace.push({ name: fn.name, status: 'failed', error: e.message, ...(previewing(trace) && { input }) });
     throw e;
   }
-  return step(trace, fn.name, fn.code, input, signal);
+  return step(trace, fn, input, signal);
 }
 /** Named model tools and draft tests resolve only within this assistant's validated registry. */
 export async function invoke(program, target, input, trace, signal?: AbortSignal) {
@@ -83,7 +84,7 @@ export async function invoke(program, target, input, trace, signal?: AbortSignal
   const info = flow ? { workflow: target } : { tool: target };
   return during(program, flow ? 'workflow' : 'tool', info, trace, signal, () => {
     checkCall(tool, program, bounded(input));
-    return flow ? workflow(program, tool, input, trace, signal) : step(trace, tool.name, tool.code, input, signal);
+    return flow ? workflow(program, tool, input, trace, signal) : step(trace, tool, input, signal);
   });
 }
 /** Validate top-level declarations; report original-input step requirements at their consuming step. */
@@ -97,7 +98,7 @@ export async function event(program, target, input, trace) {
   if (!eventCatalog.some((e) => e.name === target) || !Object.hasOwn(program.events, target))
     invalid('Unknown event function.');
   const observer = !['reply.prepared', 'message.received'].includes(target);
-  const value = await step(trace, target, program.events[target], input, undefined, observer);
+  const value = await step(trace, { name: target, code: program.events[target] }, input, undefined, observer);
   if (observer) return null;
   if (validEvent(target, value)) return value;
   return invalidReturn(target, trace);
