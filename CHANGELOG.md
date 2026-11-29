@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+## [1.0.299](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.299) · 2026-11-29
+
 ### Added
 
 - Edit assistant event handlers and JavaScript tools with syntax highlighting, line numbers, bracket matching and undo in the dashboard.
