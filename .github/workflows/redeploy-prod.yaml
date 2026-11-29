@@ -131,5 +131,8 @@ jobs:
       run: |
         kubectl patch deployment/server -n "$NAMESPACE" --type=strategic --patch-file k8s/overlays/prod/assistants.yaml
         kubectl rollout status deployment/server -n "$NAMESPACE" --timeout=600s
-        code=$(curl --silent --show-error --max-time 20 --output /dev/null --write-out '%{http_code}' https://oyabrowser.com/api/assistants)
-        test "$code" = 401
+        kubectl exec -n "$NAMESPACE" deployment/server -c server -- node --input-type=module -e '
+          const response = await fetch("http://127.0.0.1:3100/api/assistants", { signal: AbortSignal.timeout(10000) });
+          console.log("Production Assistants API returned HTTP", response.status);
+          if (response.status !== 401) process.exitCode = 1;
+        '
