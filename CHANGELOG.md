@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+## [1.0.301](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.301) · 2026-11-29
+
 - Newly linked WhatsApp numbers start with automatic replies paused. Existing registered numbers retain their current behavior while sender permissions roll out.
 
 ## [1.0.300](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.300) · 2026-11-29
