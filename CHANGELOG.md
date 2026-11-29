@@ -6,6 +6,12 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+### Added
+
+- Build assistant tools and workflows in JavaScript, attach event handlers, and test a draft with sample inputs and per-step results.
+- Choose a default browser profile for an assistant and manage shared skills from its editor. Deleting a skill shows which assistants use it.
+- Enable named Composio actions for WhatsApp contacts, including Google Drive filename search, Jira issue lookup, ClickUp task lookup, and LinkedIn and Facebook profile reads. Each contact authorizes their own account.
+
 ## [1.0.297](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.297) · 2026-11-29
 
 ### Fixed

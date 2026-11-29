@@ -151,3 +151,22 @@ describe('PersonaStore', () => {
     assert.deepEqual([store.all(), repo.saves], [[], 0]);
   });
 });
+
+it('reads profile additions and deletions across live replicas without resurrecting stale rows', async () => {
+  const repo = new MemoryPersonaRepository();
+  const a = new PersonaStore(repo),
+    b = new PersonaStore(repo);
+  await b.restore();
+  a.put(persona('uk'));
+  await a.persist();
+  assert.deepEqual(
+    (await b.owned('o')).map((p) => p.id),
+    ['uk'],
+  );
+  await b.restore();
+  a.delete('uk');
+  await a.persist();
+  b.put(persona('fr'));
+  await b.persist();
+  assert.deepEqual(await b.owned('o', 'uk'), []);
+});

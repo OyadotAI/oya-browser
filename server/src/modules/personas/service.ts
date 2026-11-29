@@ -295,7 +295,7 @@ export class PersonaService {
     if (name !== undefined) p.name = nameOr(name, p.id);
     if (maxConcurrent !== undefined) p.maxConcurrent = capFor(p, maxConcurrent);
     if (proxy !== undefined) p.proxy = proxy && typeof proxy === 'object' ? proxy : null;
-    this.store.touch();
+    this.store.touch(p.id);
     return p;
   }
 
@@ -311,11 +311,16 @@ export class PersonaService {
     return previewProfile({ id: `preview-${id}`, seed, prefs: markChecked(cleanPrefs(prefs), true) });
   }
 
-  /** Every persona this key owns, the default included. */
-  list(apiKey: string) {
+  /** Every owned profile; pickers may skip creating the default before the first desktop connects. */
+  list(apiKey: string, includeDefault = true) {
+    if (includeDefault) this.defaultFor(apiKey);
     const owner = this.deps.ownerOf(apiKey);
-    this.defaultFor(apiKey); // always present
     return this.store.all().filter((p) => p.owner === owner);
+  }
+
+  /** Device choices read from the shared repository with project ownership enforced. */
+  savedProfiles(key: string, id?: string) {
+    return this.store.owned(this.deps.ownerOf(key), id);
   }
 
   /** The persona, or null when it does not exist or belongs to another key. */
@@ -360,11 +365,7 @@ export class PersonaService {
 
   /** The key's least recently used persona with a free slot; 429 when every one is full. */
   private leastUsed(apiKey: string) {
-    const owned = this.list(apiKey)
-      .filter((p) => this.activeCount(p.id) < (p.maxConcurrent ?? DEFAULT_MAX_CONCURRENT))
-      .sort(byLastUse);
-    if (!owned.length) throw new HttpError(Status.TOO_MANY_REQUESTS, 'Every persona is at its concurrency cap');
-    return owned[0];
+    return availablePersona(this.list(apiKey), (id) => this.activeCount(id));
   }
 
   /**
@@ -404,7 +405,7 @@ export class PersonaService {
   acquire(persona: Persona, browserId: string) {
     this.slots.acquire(persona, browserId);
     persona.lastUsedAt = new Date().toISOString();
-    this.store.touch();
+    this.store.touch(persona.id);
     this.slots.report();
     return persona;
   }
@@ -444,6 +445,25 @@ export class PersonaService {
 }
 
 /** Build a stateless persona for an enrolled public lookup without storing project cookies or credentials. */
-export function transientPersona(id: string, owner: string) {
-  return newPersona({ id, seed: seedFromString(id), owner }, { name: 'Public web lookup' });
+export function transientPersona(id: string, owner: string, prefs?: PersonaPrefs) {
+  const persona = newPersona({ id, seed: seedFromString(id), owner }, { name: 'Public web lookup', prefs });
+  if (prefs) persona.device = transientDevice(persona, prefs);
+  return persona;
+}
+/** Copy the approved three device settings into a newly generated fingerprint. */
+function transientDevice(persona, prefs) {
+  const fp = generatedFingerprint(persona);
+  return {
+    ...fp,
+    locale: prefs.locale,
+    timezone: prefs.timezone,
+    navigator: { ...fp.navigator, platform: prefs.platform },
+  };
+}
+
+/** Prefer the least recently used persona with an available slot. */
+function availablePersona(list, activeCount) {
+  const owned = list.filter((p) => activeCount(p.id) < (p.maxConcurrent ?? DEFAULT_MAX_CONCURRENT)).sort(byLastUse);
+  if (!owned.length) throw new HttpError(Status.TOO_MANY_REQUESTS, 'Every persona is at its concurrency cap');
+  return owned[0];
 }

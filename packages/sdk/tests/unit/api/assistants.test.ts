@@ -19,3 +19,32 @@ it('pairs, polls and unlinks one assistant using the same encoded identifier', a
     ['POST', 'GET', 'DELETE'],
   );
 });
+it('loads, saves, and tests an assistant program using an encoded ID', async () => {
+  const url = '/api/assistants/my%20assistant/program';
+  const saved = { program: { events: {}, tools: [] }, revision: 0 };
+  const { oya, calls } = client({
+    ['GET ' + url]: { body: saved },
+    ['PUT ' + url]: { body: { ...saved, revision: 1 } },
+    ['POST ' + url + '/test']: { body: { ok: true, output: 'hi', trace: [] } },
+  });
+  assert.deepEqual(await oya.assistants.getProgram('my assistant'), saved);
+  assert.equal((await oya.assistants.saveProgram('my assistant', saved)).revision, 1);
+  assert.equal(
+    (
+      await oya.assistants.testProgram('my assistant', {
+        program: saved.program,
+        kind: 'tool',
+        name: 'welcome',
+        input: {},
+      })
+    ).output,
+    'hi',
+  );
+  assert.equal(calls.length, 3);
+});
+it('deletes the shared skill through its encoded project-library resource', async () => {
+  const url = '/api/assistants/skills/a%20skill';
+  const { oya, calls } = client({ ['DELETE ' + url]: {} });
+  await oya.assistants.deleteSkill('a skill');
+  assert.equal(calls[0].method, 'DELETE');
+});

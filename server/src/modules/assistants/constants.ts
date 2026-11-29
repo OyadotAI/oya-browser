@@ -74,3 +74,15 @@ export const CALENDAR_HORIZON_MS = CALENDAR_DAYS * DAY_MS;
 export const CALENDAR_TITLE_CHARS = 256;
 /** Bound failed code guesses independently of the inbox rate limit. */
 export const CALENDAR_GUESSES = 5;
+
+/** Bound each Drive filename search to a single readable WhatsApp reply. */
+export const DRIVE_MATCHES = 5;
+/** Public stories returned by one assistant connection read. */
+export const STORY_LIMIT = 3;
+/** Cap an untrusted public headline before model synthesis. */
+export const HEADLINE_CHARS = 240;
+
+/** Concurrent native catalog requests across replicas. */
+export const CATALOG_CONCURRENT = 8;
+/** Project app searches per inbound rate window. */
+export const CATALOG_PER_WINDOW = 90;

@@ -4412,6 +4412,12 @@
                     },
                     "readOnly": {
                       "type": "boolean"
+                    },
+                    "browserProfiles": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AssistantBrowserProfile"
+                      }
                     }
                   }
                 }
@@ -4890,6 +4896,36 @@
         }
       ]
     },
+    "/api/assistants/skills/{id}": {
+      "delete": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "deleteAssistantSkill",
+        "summary": "Delete a project skill and remove its assignments",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Skill and assignments removed"
+          },
+          "403": {
+            "description": "Operator permission required"
+          },
+          "404": {
+            "description": "Skill unavailable in this project"
+          }
+        }
+      }
+    },
     "/api/assistants/skills": {
       "post": {
         "tags": [
@@ -5013,6 +5049,275 @@
             "description": "Invalid or expired consent link"
           }
         }
+      }
+    },
+    "/api/assistants/{id}/program": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "getAssistantProgram",
+        "summary": "Read the saved program and revision",
+        "responses": {
+          "200": {
+            "description": "Read the saved program and revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantProgramRevision"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "saveAssistantProgram",
+        "summary": "Replace events and tools at the supplied revision",
+        "responses": {
+          "200": {
+            "description": "Replace events and tools at the supplied revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssistantProgramRevision"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Saved revision changed. Reload before saving."
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantProgramRevision"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistants/{id}/program/test": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "previewAssistantProgram",
+        "summary": "Execute sample input without delivering a message",
+        "responses": {
+          "200": {
+            "description": "Execute sample input without delivering a message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "output": {},
+                    "error": {
+                      "type": "string"
+                    },
+                    "trace": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "completed",
+                              "failed",
+                              "skipped",
+                              "handler failed"
+                            ]
+                          },
+                          "output": {},
+                          "error": {
+                            "type": "string"
+                          },
+                          "workflow": {
+                            "type": "string"
+                          },
+                          "step": {
+                            "type": "integer"
+                          },
+                          "tool": {
+                            "type": "string"
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "logs": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            },
+                            "description": "Console output captured during a draft test."
+                          },
+                          "input": {}
+                        },
+                        "required": [
+                          "name",
+                          "status"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "trace"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "program": {
+                    "$ref": "#/components/schemas/AssistantProgram"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "event",
+                      "tool"
+                    ]
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "input": {}
+                },
+                "required": [
+                  "program",
+                  "kind",
+                  "name",
+                  "input"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/assistants/connections/catalog": {
+      "get": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "listAssistantApps",
+        "summary": "Search native Composio apps and discover supported assistant actions",
+        "responses": {
+          "200": {
+            "description": "Search native Composio apps and discover supported assistant actions",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "apps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "slug": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "configured": {
+                            "type": "boolean",
+                            "description": "Whether this server can run the app action. Included when available=true."
+                          },
+                          "action": {
+                            "type": "string",
+                            "nullable": true
+                          }
+                        },
+                        "required": [
+                          "slug",
+                          "name",
+                          "action"
+                        ]
+                      }
+                    },
+                    "nextCursor": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "apps",
+                    "nextCursor"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "query",
+            "name": "search",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "available",
+            "description": "Only return connections with implemented assistant actions.",
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ]
       }
     }
   },
@@ -5422,9 +5727,23 @@
             "items": {
               "type": "string",
               "enum": [
-                "googlecalendar"
+                "googlecalendar",
+                "hackernews",
+                "jira",
+                "clickup",
+                "linkedin",
+                "facebook",
+                "gmail",
+                "slack",
+                "googledrive",
+                "googlesheets"
               ]
             }
+          },
+          "browserProfileId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Project-owned profile supplying platform, locale and time zone to fresh signed-out assistant browsers. Omit on update to preserve the selection."
           }
         }
       },
@@ -5464,9 +5783,23 @@
             "items": {
               "type": "string",
               "enum": [
-                "googlecalendar"
+                "googlecalendar",
+                "hackernews",
+                "jira",
+                "clickup",
+                "linkedin",
+                "facebook",
+                "gmail",
+                "slack",
+                "googledrive",
+                "googlesheets"
               ]
             }
+          },
+          "browserProfileId": {
+            "type": "string",
+            "nullable": true,
+            "description": "Project-owned profile supplying platform, locale and time zone to fresh signed-out assistant browsers. Omit on update to preserve the selection."
           }
         }
       },
@@ -5523,6 +5856,50 @@
               "unknown",
               "submitted"
             ]
+          },
+          "trace": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "completed",
+                    "failed",
+                    "skipped",
+                    "handler failed",
+                    "observed",
+                    "handler pending",
+                    "handler outcome unavailable"
+                  ]
+                },
+                "workflow": {
+                  "type": "string"
+                },
+                "step": {
+                  "type": "integer"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "status"
+              ]
+            },
+            "description": "Private dashboard test receipts only."
+          },
+          "tracePending": {
+            "type": "boolean",
+            "description": "A private test observer is finalizing the trace."
           }
         }
       },
@@ -5616,6 +5993,274 @@
             "type": "string"
           }
         }
+      },
+      "AssistantBrowserProfile": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "platform": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "platform",
+          "locale",
+          "timezone"
+        ]
+      },
+      "AssistantProgram": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "object",
+            "properties": {
+              "contact.first_seen": {
+                "type": "string"
+              },
+              "turn.started": {
+                "type": "string"
+              },
+              "message.received": {
+                "type": "string"
+              },
+              "reply.prepared": {
+                "type": "string"
+              },
+              "turn.completed": {
+                "type": "string"
+              },
+              "turn.failed": {
+                "type": "string"
+              },
+              "model.started": {
+                "type": "string"
+              },
+              "model.succeeded": {
+                "type": "string"
+              },
+              "model.failed": {
+                "type": "string"
+              },
+              "browser.started": {
+                "type": "string"
+              },
+              "browser.succeeded": {
+                "type": "string"
+              },
+              "browser.failed": {
+                "type": "string"
+              },
+              "tool.started": {
+                "type": "string"
+              },
+              "tool.succeeded": {
+                "type": "string"
+              },
+              "tool.failed": {
+                "type": "string"
+              },
+              "workflow.started": {
+                "type": "string"
+              },
+              "workflow.succeeded": {
+                "type": "string"
+              },
+              "workflow.failed": {
+                "type": "string"
+              },
+              "workflow.step.started": {
+                "type": "string"
+              },
+              "workflow.step.succeeded": {
+                "type": "string"
+              },
+              "workflow.step.failed": {
+                "type": "string"
+              },
+              "whatsapp.connected": {
+                "type": "string"
+              },
+              "whatsapp.disconnected": {
+                "type": "string"
+              },
+              "whatsapp.reply.queued": {
+                "type": "string"
+              },
+              "whatsapp.reply.submitted": {
+                "type": "string"
+              },
+              "whatsapp.delivery.uncertain": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
+          },
+          "tools": {
+            "type": "array",
+            "items": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "inputs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "function"
+                      ]
+                    },
+                    "code": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "description",
+                    "inputs",
+                    "kind",
+                    "code"
+                  ]
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "inputs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "workflow"
+                      ]
+                    },
+                    "steps": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "tool": {
+                            "type": "string"
+                          },
+                          "from": {
+                            "description": "Workflow input, the previous result, or the one-based position of an earlier step.",
+                            "oneOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "input",
+                                  "previous"
+                                ]
+                              },
+                              {
+                                "type": "integer",
+                                "minimum": 1
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "tool",
+                          "from"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "description",
+                    "inputs",
+                    "kind",
+                    "steps"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "events",
+          "tools"
+        ]
+      },
+      "AssistantProgramRevision": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "program": {
+            "$ref": "#/components/schemas/AssistantProgram"
+          },
+          "eventCatalog": {
+            "type": "array",
+            "readOnly": true,
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "group": {
+                  "type": "string"
+                },
+                "when": {
+                  "type": "string"
+                },
+                "help": {
+                  "type": "string"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "sample": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "program"
+        ]
       }
     },
     "responses": {

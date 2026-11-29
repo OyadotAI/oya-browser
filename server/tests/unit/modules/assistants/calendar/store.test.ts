@@ -68,7 +68,7 @@ it('requires both OAuth and the same sender; disables and revokes consent after 
   assert.match(read.reply, /Design review/);
   assert.equal(reads, 1);
   assert.ok(await mayRead(store, read.fence));
-  await change(p, a.id, { name: a.name, instructions: a.instructions, connections: [] });
+  await change(p, a.id, { name: a.name, instructions: a.instructions, connections: ['hackernews'] });
   assert.ok(!(await mayRead(store, read.fence)));
   assert.match((await ask()).reply, /disabled/);
   delete process.env.OYA_ASSISTANTS_PUBLIC_URL;
@@ -152,4 +152,126 @@ it('revokes on inbound disconnect before a pending lookup can publish and hides 
   const replay = await send('/calendar confirm example-private-proof', 'proof');
   assert.equal(command.id, replay.id);
   assert.doesNotMatch(JSON.stringify(await message(project, a.id, command.id)), /example-private-proof/);
+});
+it('redacts a private calendar request throughout lease recovery', async () => {
+  const { submit, message } = await import('../../../../../src/modules/assistants/inbox.ts');
+  const { processThread } = await import('../../../../../src/modules/assistants/worker.ts');
+  const project = (await control().project('recovery-privacy')).id;
+  const store = control().store;
+  const assistant = await create(project, { name: 'Assistant', instructions: 'Brief' });
+  const d = {
+    id: assistant.id,
+    project,
+    generation: 'calendar',
+    token: 'owner',
+    until: Date.now() + 60000,
+    state: 'ready',
+  };
+  await store.transact((tx) => tx.put('assistant_device', d.id, d));
+  const turn = await submit(
+    project,
+    d.id,
+    'whatsapp',
+    { contact: 'sample', messageId: 'once', text: 'Check my calendar for private-note' },
+    store,
+    d,
+  );
+  assert.equal(turn.text, '[Private calendar request]');
+  const row = await store.get('assistant_turn', turn.id);
+  await store.transact(async (tx) => {
+    const thread = await tx.get('assistant_thread', row.thread);
+    tx.put('assistant_thread', thread.id, { ...thread, state: 'running', until: 0 });
+  });
+  await processThread(row.thread);
+  const receipt = await message(project, d.id, turn.id);
+  assert.equal(receipt.state, 'failed');
+  assert.equal(receipt.text, '[Private calendar request]');
+  assert.equal(receipt.reply, null);
+  assert.equal(receipt.trace, undefined);
+});
+
+it('resumes a sealed Jira issue after matching sender and app proof, then revokes Jira independently', async () => {
+  const { consentDetails, confirmationDetails } =
+    await import('../../../../../src/modules/assistants/calendar/store.ts');
+  Object.assign(process.env, {
+    COMPOSIO_API_KEY: 'fixture',
+    COMPOSIO_JIRA_AUTH_CONFIG_ID: 'auth-jira',
+    COMPOSIO_CLICKUP_AUTH_CONFIG_ID: 'auth-clickup',
+    OYA_ASSISTANTS_PUBLIC_URL: 'https://preview.test',
+  });
+  const store = control().store,
+    project = (await control().project('private-apps')).id;
+  const agent = await create(project, { name: 'Work', instructions: 'Brief', connections: ['jira', 'clickup'] });
+  const turn = {
+    id: 'turn-jira',
+    identity: 'sender',
+    calendarIdentity: 'stable',
+    generation: 'gen',
+    channel: 'whatsapp',
+    project,
+    assistant: agent.id,
+  };
+  await store.transact((tx) => {
+    tx.put('assistant_device', agent.id, { id: agent.id, project, generation: 'gen' });
+    tx.put('assistant_turn', turn.id, { ...turn, state: 'running' });
+  });
+  let callback = '',
+    reads = 0;
+  const provider = {
+    link: async (_user, url, app) => {
+      assert.equal(app, 'jira');
+      callback = url;
+      return { account: 'ca_jira', url: 'https://connect.composio.dev/fake' };
+    },
+    active: async (row) => row.app === 'jira',
+    next: async (row, id) => {
+      assert.equal(row.account, 'ca_jira');
+      assert.equal(id, 'OPS-42');
+      reads++;
+      return 'OPS-42 · In progress';
+    },
+  };
+  const send = (target, text) => calendarReply(target, text, provider);
+  const ticket = (await send(turn, '/jira OPS-42')).reply.split('/').at(-1);
+  assert.deepEqual(await consentDetails(ticket), { name: 'Work', app: 'jira' });
+  await begin(ticket, provider);
+  const { code, app } = await confirmationDetails(callback.split('/').at(-1), provider);
+  assert.equal(app, 'jira');
+  assert.match((await send({ ...turn, calendarIdentity: 'other' }, '/jira confirm ' + code)).reply, /invalid/);
+  assert.match((await send(turn, '/clickup confirm ' + code)).reply, /invalid/);
+  assert.equal(reads, 0);
+  const result = await send(turn, '/jira confirm ' + code);
+  assert.equal(result.reply, 'OPS-42 · In progress');
+  assert.ok(await mayRead(store, result.fence));
+  assert.equal(reads, 1);
+  await change(project, agent.id, { name: 'Work', instructions: 'Brief', connections: ['clickup'] });
+  assert.equal(await mayRead(store, result.fence), false);
+});
+
+it('malformed private proofs and negative issue requests bypass external reads and ordinary history', async () => {
+  const { submit } = await import('../../../../../src/modules/assistants/inbox.ts');
+  const { appIntent, privateChannelHelp } = await import('../../../../../src/modules/assistants/calendar/apps.ts');
+  const project = (await control().project('private-routing')).id;
+  const agent = await create(project, { name: 'Private', instructions: 'Test' });
+  const proof = '/gmail confirm sensitive_proof\nextra note';
+  const turn = { channel: 'whatsapp', calendarIdentity: 'sender' };
+  for (const text of [proof, 'Don’t look up Jira OPS-42', '/facebook please post']) {
+    assert.equal(appIntent(text).kind, 'usage');
+    assert.match((await calendarReply(turn, text)).reply, /To use this connection/);
+  }
+  for (const channel of ['sdk', 'test', 'webhook']) {
+    const receipt = await submit(project, agent.id, channel, {
+      contact: 'self',
+      messageId: 'fixture-' + channel,
+      text: proof,
+    });
+    assert.equal(receipt.reply, privateChannelHelp);
+    assert.ok(!JSON.stringify(receipt).includes('sensitive_proof'));
+    assert.equal(receipt.state, 'completed');
+  }
+});
+
+it('keeps negative Calendar requests private without starting a read', async () => {
+  const turn = { channel: 'whatsapp', calendarIdentity: 'sender' };
+  assert.match((await calendarReply(turn, 'Don’t check my calendar')).reply, /send \/calendar/);
 });

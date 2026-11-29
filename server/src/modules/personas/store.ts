@@ -17,6 +17,10 @@ export class PersonaStore {
   declare private dirty: boolean;
   /** Ids deleted since the last save, removed from storage by the next one. */
   declare private readonly deleted: Set<string>;
+  /** Changed profile IDs, so saving one profile cannot recreate another replica’s deletion. */
+  declare private readonly modified: Set<string>;
+  /** Serialize autosave with immediate durable reads. */
+  private writing: Promise<void> = Promise.resolve();
   /** The autosave interval, once started. */
   declare private timer: ReturnType<typeof setInterval> | null;
 
@@ -26,6 +30,7 @@ export class PersonaStore {
     this.personas = new Map();
     this.dirty = false;
     this.deleted = new Set();
+    this.modified = new Set();
     this.timer = null;
   }
 
@@ -42,18 +47,21 @@ export class PersonaStore {
   /** Adds or replaces a persona and marks the table for saving. */
   put(p: Persona) {
     this.personas.set(p.id, p);
-    this.dirty = true;
+    this.deleted.delete(p.id);
+    this.touch(p.id);
   }
 
   /** Drops a persona and marks the table for saving. */
   delete(id: string) {
     this.personas.delete(id);
     this.deleted.add(id);
+    this.modified.delete(id);
     this.dirty = true;
   }
 
   /** A held persona was changed in place: save it on the next tick. */
-  touch() {
+  touch(id?: string) {
+    if (id) this.modified.add(id);
     this.dirty = true;
   }
 
@@ -68,24 +76,50 @@ export class PersonaStore {
 
   /** Saves every persona when something changed, retrying on the next tick if the save fails. */
   async flush() {
-    if (!this.dirty) return;
-    this.dirty = false;
-    const deleted = [...this.deleted];
-    this.deleted.clear();
-    await this.write(deleted).catch((e) => this.requeue(deleted, e));
+    await this.persist().catch((e) => console.error('[personas] save failed:', e.message));
   }
-
-  /** Stores every persona, then removes the deleted ones. */
-  private async write(deleted: string[]) {
-    await this.repository.saveAll(this.all());
+  /** Complete pending writes before acknowledging a change visible to another replica. */
+  persist() {
+    const next = this.writing.then(() => this.write());
+    this.writing = next.catch(() => {});
+    return next;
+  }
+  /** Only save modified IDs; unchanged startup records may have since been deleted elsewhere. */
+  private async write() {
+    if (!this.dirty) return;
+    const { updated, deleted } = this.takeChanges();
+    try {
+      await this.saveChanges(updated, deleted);
+    } catch (e) {
+      this.retryChanges(updated, deleted);
+      throw e;
+    }
+  }
+  /** Snapshot pending work before yielding to storage so later edits stay dirty. */
+  private takeChanges() {
+    const updated = [...this.modified],
+      deleted = [...this.deleted];
+    this.modified.clear();
+    this.deleted.clear();
+    this.dirty = false;
+    return { updated, deleted };
+  }
+  /** Keep new changes made during an in-flight write for the next transaction. */
+  private async saveChanges(updated, deleted) {
+    await this.repository.saveAll(updated.map((id) => this.get(id)).filter(Boolean));
     await this.repository.remove(deleted);
   }
-
-  /** Keeps a failed save for the next tick, and says so. */
-  private requeue(deleted: string[], e: Error) {
-    for (const id of deleted) this.deleted.add(id);
+  /** Retry only still-applicable updates and deletions. */
+  private retryChanges(updated, deleted) {
+    for (const id of updated) if (this.get(id)) this.modified.add(id);
+    for (const id of deleted) if (!this.get(id)) this.deleted.add(id);
     this.dirty = true;
-    console.error('[personas] save failed:', e.message);
+  }
+  /** Read durable owner-scoped data even on a worker started before the profile existed. */
+  async owned(owner: string, id?: string) {
+    await this.persist();
+    if (this.repository.owned) return this.repository.owned(owner, id);
+    return (await this.repository.loadAll()).filter((p) => p.owner === owner && (!id || id === p.id));
   }
 
   /** Write changes every `everyMs`. */
@@ -103,6 +137,7 @@ export class PersonaStore {
   /** Forgets every persona without saving. */
   clear() {
     this.personas.clear();
+    this.modified.clear();
     this.deleted.clear();
     this.dirty = false;
   }

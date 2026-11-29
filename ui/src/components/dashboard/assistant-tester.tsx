@@ -5,6 +5,15 @@ import { CornerDownLeft, MessagesSquare } from 'lucide-react';
 import { api, errorMessage } from '@/lib/api-client';
 /** Saved turn read while waiting for the worker. */
 interface Turn {
+  /** Continue polling until a committed terminal observer finishes. */ tracePending?: boolean;
+  /** Safe execution summary on private test messages. */ trace?: {
+    /** Display or callable name used to identify this entry. */ name: string;
+    /** Workflow owning this step. */ workflow?: string;
+    /** Position within the workflow. */ step?: number;
+    /** Tool implementing the step. */ tool?: string;
+    /** Safe failure category. */ reason?: string;
+    /** Outcome recorded for this step. */ status: string;
+  }[];
   /** Receipt for polling. */
   id: string;
   /** Worker state. */
@@ -53,7 +62,7 @@ function useTester(apiKey: string, id: string) {
   const [messageId, setMessageId] = useState(() => crypto.randomUUID());
   const path = '/assistants/' + id;
   const waiting = turn?.state === 'queued' || turn?.state === 'running';
-  usePoll(apiKey, path, turn, waiting, setTurn, setError);
+  usePoll(apiKey, path, turn, waiting || !!turn?.tracePending, setTurn, setError);
   /** Keep the retry identifier until a send succeeds. */
   async function send(e: React.FormEvent) {
     e.preventDefault();
@@ -97,6 +106,22 @@ function Exchange({ test }: { /** Accepted test and its current receipt. */ test
             ? 'Waiting for a reply…'
             : 'The assistant could not answer. Check this project’s model settings.')}
       </p>
+      {test.turn?.trace && (
+        <details>
+          <summary>Execution trace</summary>
+          <ol>
+            {test.turn.trace.map((s, i) => (
+              <li key={i}>
+                {s.name}
+                {s.workflow && ' · ' + s.workflow}
+                {s.step && ' · Step ' + s.step}
+                {s.tool && ' · ' + s.tool} · {s.status}
+                {s.reason && ' · ' + s.reason}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
     </div>
   );
 }
@@ -117,7 +142,7 @@ export default function AssistantTester({
       <header className="flex items-start gap-3">
         <MessagesSquare aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-text-muted" />
         <div>
-          <h3 className="text-lg leading-tight font-semibold">Test message</h3>
+          <h3 className="text-lg leading-tight font-semibold">Test conversation</h3>
           <p className="mt-1.5 text-sm text-text-muted">Try a private conversation before connecting a number.</p>
         </div>
       </header>
@@ -138,7 +163,7 @@ export default function AssistantTester({
       {test.error && (
         <div role="alert" className="text-sm text-text-secondary">
           {test.error}
-          {test.waiting && (
+          {(test.waiting || test.turn?.tracePending) && (
             <button type="button" className="ml-2 underline" onClick={test.retry}>
               Retry status check
             </button>

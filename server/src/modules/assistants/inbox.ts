@@ -2,7 +2,8 @@
 import { control } from '../control/service.ts';
 import { HttpError } from '../../platform/errors.ts';
 import { Status } from '../../platform/http-status.ts';
-import { clearCalendars, calendarCommand, revokeExisting } from './calendar/store.ts';
+import { clearCalendars, calendarCommand, calendarIntent, revokeExisting } from './calendar/store.ts';
+import { privateChannelHelp } from './calendar/apps.ts';
 import { resultPayload, digest, owned, pack, unpack, field, missing } from './records.ts';
 import { destination, linkReply } from './identity.ts';
 import { current, outbox } from './whatsapp/index.ts';
@@ -13,7 +14,27 @@ import { LIMITS, RECEIPT_TTL_MS } from './constants.ts';
 /** Conversation key includes the channel so test contacts cannot alias real ones. */
 export const threadKey = (project, assistant, channel, contact) => digest(project, assistant, channel, contact);
 /** A message safe to expose to its owner. */
-export const receipt = (row) => ({ id: row.id, state: row.state, ...unpack('turn', row) });
+export const receipt = (row) => ({
+  id: row.id,
+  state: row.state,
+  ...testTrace(row),
+  ...receiptText(row),
+});
+/** An interrupted observer remains distinguishable from one that completed or failed. */
+function testTrace(row) {
+  if (row.channel !== 'test' || !row.trace) return {};
+  if (row.traceUntil > Date.now()) return { trace: row.trace, tracePending: true };
+  if (!row.traceUntil) return { trace: row.trace };
+  return {
+    trace: row.trace.map((s) => (s.status === 'handler pending' ? { ...s, status: 'handler outcome unavailable' } : s)),
+  };
+}
+/** Pending private commands must also be redacted while a worker holds their lease. */
+function receiptText(row) {
+  const value = unpack('turn', row);
+  if (calendarIntent(value.text)) return { text: '[Private calendar request]', reply: null };
+  return value;
+}
 /** Store the message before acknowledging it, even when another replica owns the contact. */
 export function submit(project, assistant, channel, body, store = control().store, device = null) {
   return store.transact((tx) => submitTurn(tx, project, assistant, channel, body, device)).then(accepted);
@@ -41,6 +62,7 @@ async function accept(tx, input, text) {
 }
 /** Handle commands and replies under the same admission and ownership transaction. */
 async function admitted(tx, row, text) {
+  if (row.channel !== 'whatsapp' && calendarIntent(text)) return immediate(tx, row, text, privateChannelHelp, true);
   const calendar = await calendarCommand(tx, row, text);
   if (calendar) return immediate(tx, row, text, calendar, true);
   const reply = await command(tx, row, text);
@@ -71,19 +93,33 @@ async function lockAssistant(tx, project, id) {
 /** A retried ID must describe the same request. */
 function previous(row, text) {
   const message = receipt(row);
-  const same = row.privateCalendar ? row.inputHash === digest(row.id, text) : message.text === text;
+  const same = row.privateCalendar ? row.inputHash === digest(row.id, text) : unpack('turn', row).text === text;
   if (!same) throw new HttpError(Status.CONFLICT, 'Message ID already used with different text');
   return message;
 }
 /** Queue order and the readable receipt are committed together. */
 async function enqueue(tx, row, text) {
   const { thread: id, project, assistant } = row;
-  const thread = (await tx.get('assistant_thread', id)) || { id, project, assistant, pending: [], state: 'idle' };
+  const existing = await tx.get('assistant_thread', id);
+  const thread = existing || { id, project, assistant, pending: [], state: 'idle' };
+  const ordinary = row.channel !== 'whatsapp' || !calendarIntent(text);
+  const seen = existing?.ordinarySeen ?? !!existing;
+  queueThread(tx, thread, row.id, seen || ordinary);
+  return queuedReceipt(tx, row, text, ordinary && !seen);
+}
+/** Append one admitted turn without disturbing an active lease. */
+function queueThread(tx, thread, messageId, ordinarySeen) {
   if (thread.pending.length >= LIMITS.pending)
     throw new HttpError(Status.TOO_MANY_REQUESTS, 'Conversation queue is full');
   const state = thread.state === 'idle' ? 'queued' : thread.state;
-  tx.put('assistant_thread', id, { ...thread, pending: [...thread.pending, row.id], state });
-  return receipt(tx.put('assistant_turn', row.id, { ...row, state: 'queued', value: pack('turn', row, { text }) }));
+  const pending = [...thread.pending, messageId];
+  tx.put('assistant_thread', thread.id, { ...thread, ordinarySeen, pending, state });
+}
+/** Bind the first ordinary contact marker and idempotency key to the same committed turn. */
+function queuedReceipt(tx, row, text, firstContact) {
+  const value = pack('turn', row, { text });
+  const turn = { ...row, state: 'queued', firstContact, value };
+  return receipt(tx.put('assistant_turn', row.id, turn));
 }
 /** Poll one assistant's message after an accepted send. */
 export async function message(project, assistant, id) {

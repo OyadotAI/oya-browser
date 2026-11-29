@@ -1,7 +1,7 @@
 {
   "name": "oya-browser-server",
   "version": "1.0.0",
-  "description": "Oya Browser \u2014 MCP server for browser control",
+  "description": "Oya Browser — MCP server for browser control",
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
@@ -27,6 +27,7 @@
     "@aws-sdk/client-sso": "^3.1167.0",
     "@aws-sdk/credential-providers": "^3.1167.0",
     "@daytona/sdk": "0.231.1",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@sentry/node": "^11.12.0",
     "@supabase/supabase-js": "^2.119.0",
@@ -35,6 +36,7 @@
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "pg": "^8.23.1",
+    "quickjs-emscripten-core": "0.32.0",
     "ws": "^8.22.2"
   },
   "overrides": {

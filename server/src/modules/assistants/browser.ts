@@ -1,4 +1,5 @@
 /** Read a public page through an isolated, governed Oya browser owned only by this turn. */
+import { profileSettings } from './profiles.ts';
 import { view } from './records.ts';
 import { publicPersonaId } from '../personas/index.ts';
 import { bookProvision } from '../browsers/lifecycle/provision.ts';
@@ -30,7 +31,7 @@ async function allocate(key, turn) {
   await container.billing.entitlements.admitCloud(key, 1);
   const id = randomUUID();
   const persona = publicPersonaId(id);
-  return remember(turn, id, persona);
+  return remember(turn, id, persona, await profileSettings(key, turn.browserProfileId));
 }
 /** Identify the temporary profile and session to dispose after this turn. */
 const lookupRow = (turn, id, persona) => ({
@@ -42,8 +43,8 @@ const lookupRow = (turn, id, persona) => ({
   until: Date.now() + LOOKUP_MS,
 });
 /** Keep ownership durable before reserving a browser. */
-async function remember(turn, id, persona) {
-  const row = lookupRow(turn, id, persona);
+async function remember(turn, id, persona, settings) {
+  const row = { ...lookupRow(turn, id, persona), settings };
   await control().store.transact((tx) => tx.put('assistant_lookup', id, row));
   return row;
 }

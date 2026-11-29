@@ -1,4 +1,5 @@
 /** Durable WhatsApp device ownership. A generation fences work from an unlinked socket. */
+import { readiness } from './observers.ts';
 import { randomUUID } from 'node:crypto';
 import { control } from '../../control/service.ts';
 import { clearCalendars } from '../calendar/store.ts';
@@ -43,19 +44,26 @@ export const acquire = (candidate, token) =>
   });
 /** Change device state only if this socket still owns it. */
 export const update = (device, change) =>
-  control().store.transact(async (tx) => {
-    const row = await current(tx, device);
-    tx.put('assistant_device', row.id, { ...row, ...change(row) });
-  });
+  control()
+    .store.transact(async (tx) => {
+      const row = await current(tx, device);
+      const next = tx.put('assistant_device', row.id, { ...row, ...change(row) });
+      return [row.state, next.state];
+    })
+    .then(([before, after]) => readiness(device.project, device.id, before, after));
 /** Sealed QR material never reaches general project events or logs. */
 export const qrState = (row, qr) => ({ state: 'pairing', qr: pack('wa-qr', row, qr) });
 /** Unlinking invalidates workers and deletes all session keys. */
 export const disconnect = (project, id) =>
-  control().store.transact(async (tx) => {
-    await tx.lock('assistant', id);
-    await owned(tx, 'assistant', project, id);
-    await eraseDevice(tx, project, id);
-  });
+  control()
+    .store.transact(async (tx) => {
+      await tx.lock('assistant', id);
+      await owned(tx, 'assistant', project, id);
+      const row = await tx.get('assistant_device', id);
+      await eraseDevice(tx, project, id);
+      return row?.state;
+    })
+    .then((before) => readiness(project, id, before, 'disconnected'));
 
 /** Fresh generation fences every socket from a previous pairing attempt. */
 const newDevice = (project, id) => ({
@@ -77,10 +85,13 @@ async function eraseDevice(tx, project, id) {
 }
 /** Process a provider revocation only for the socket that actually logged out. */
 export const revoke = (d) =>
-  control().store.transact(async (tx) => {
-    await current(tx, d);
-    await eraseDevice(tx, d.project, d.id);
-  });
+  control()
+    .store.transact(async (tx) => {
+      const row = await current(tx, d);
+      await eraseDevice(tx, d.project, d.id);
+      return row.state;
+    })
+    .then((before) => readiness(d.project, d.id, before, 'disconnected'));
 /** The first registration must happen before the original consent window ends. */
 export const register = (d, state) =>
   update(d, (row) => {

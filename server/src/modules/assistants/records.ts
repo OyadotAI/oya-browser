@@ -4,6 +4,7 @@ import { control } from '../control/service.ts';
 import { sealText, openText } from '../../platform/secrets.ts';
 import { HttpError } from '../../platform/errors.ts';
 import { Status } from '../../platform/http-status.ts';
+import { privateChannelHelp } from './calendar/apps.ts';
 import { clearCalendars } from './calendar/store.ts';
 import { defaults, extensions } from './skills.ts';
 import { LIMITS } from './constants.ts';
@@ -25,7 +26,8 @@ export const unpack = (kind, row) => openText([kind, row.project, row.id].join('
 /** Keep private calendar answers and confirmation codes solely in the sender's encrypted delivery. */
 export function resultPayload(turn, text, reply, privateCalendar) {
   if (!privateCalendar) return { value: pack('turn', turn, { text, reply }) };
-  const value = pack('turn', turn, { text: '[Private calendar request]', reply: null });
+  const safeReply = turn.channel !== 'whatsapp' && reply === privateChannelHelp ? privateChannelHelp : null;
+  const value = pack('turn', turn, { text: '[Private calendar request]', reply: safeReply });
   return { value, privateCalendar: true, inputHash: digest(turn.id, text) };
 }
 /** Missing resources share an error with another project's resources. */
@@ -38,9 +40,15 @@ export async function owned(store, kind, project, id) {
 }
 
 /** Only public definition fields are returned. */
-export const view = (row) => ({ id: row.id, ...defaults, ...unpack('assistant', row) });
+export const view = (row) => {
+  const data = unpack('assistant', row);
+  delete data.program;
+  delete data.programRevision;
+  return { id: row.id, ...defaults, ...data };
+};
 /** Validate the editable fields before writing. */
 const definition = (body) => ({
+  ...(Object.hasOwn(body, 'browserProfileId') && { browserProfileId: body.browserProfileId }),
   name: field(body, 'name', LIMITS.name),
   instructions: field(body, 'instructions', LIMITS.instructions),
   ...(Object.hasOwn(body, 'model') && { model: body.model }),
@@ -63,15 +71,20 @@ export const list = async (project) => (await control().store.list('assistant', 
 /** Replace editable instructions without altering conversation identity. */
 export const change = (project, id, body) =>
   control().store.transact(async (tx) => {
+    if (Object.hasOwn(body, 'skillIds')) await tx.lock('project', project);
     await tx.lock('assistant', id);
     const row = await owned(tx, 'assistant', project, id);
     const extra = await extensions(tx, project, body);
-    const previous = view(row);
-    if (previous.connections.length && extra.connections?.length === 0) await clearCalendars(tx, project, id);
+    await revokeRemoved(tx, project, id, view(row).connections, extra.connections);
     const data = { ...unpack('assistant', row), ...definition(body), ...extra };
     return view(tx.put('assistant', id, { ...row, value: pack('assistant', row, data) }));
   });
 
+/** Removing Calendar revokes its grants even while other apps stay enabled. */
+async function revokeRemoved(tx, project, id, old, next) {
+  const removed = next ? old.filter((app) => !next.includes(app)) : [];
+  if (removed.length) await clearCalendars(tx, project, id, undefined, removed);
+}
 /** Confirm the locked project is still live. */
 async function requireLive(tx, id) {
   await tx.lock('project', id);

@@ -27,8 +27,16 @@ import { personaApi } from './api/personas.js';
 import { personaGroupApi } from './api/persona-groups.js';
 import { assistantApi } from './api/assistants.js';
 export type {
+  AssistantProgram,
+  AssistantProgramRevision,
+  AssistantEvent,
+  AssistantTool,
+  ProgramPreview,
+} from './api/assistant-program.js';
+export type {
   Assistant,
   AssistantDefinition,
+  AssistantSampleRequest,
   AssistantSkill,
   AssistantInput,
   AssistantMessage,

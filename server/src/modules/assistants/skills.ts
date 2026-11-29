@@ -4,6 +4,7 @@ import { HttpError } from '../../platform/errors.ts';
 import { Status } from '../../platform/http-status.ts';
 import { control } from '../control/service.ts';
 import { field, owned, pack, unpack, missing } from './records.ts';
+import { connectionActions } from './catalog.ts';
 import { LIMITS } from './constants.ts';
 
 /** Legacy definitions retain the capability available before plugin settings existed. */
@@ -41,7 +42,8 @@ export async function extensions(tx, project, body) {
   }
   return values;
 }
-const connectionIds = (value) => ids(value, 'connections', 1, ['googlecalendar']);
+const connectionIds = (value) =>
+  ids(value, 'connections', Object.keys(connectionActions).length, Object.keys(connectionActions));
 /** Every skill reference must belong to the same project, even for a forged SDK payload. */
 export const assignedSkills = (store, project, ids) =>
   Promise.all(ids.map(async (id) => skillView(await owned(store, 'assistant_skill', project, id))));
@@ -56,3 +58,29 @@ function ids(value, label, limit, supported?: string[]) {
 }
 /** Let clients correct an unsupported or oversized selection. */
 const invalid = (message) => new HttpError(Status.BAD_REQUEST, message);
+
+/** Remove shared instructions and every saved assignment under one project version fence. */
+export function deleteSkill(project, id) {
+  return control().store.transact(async (tx) => {
+    await tx.lock('project', project);
+    await owned(tx, 'assistant_skill', project, id);
+    for (const row of await tx.list('assistant', { project })) detachSkill(tx, row, id);
+    await tx.delete('assistant_skill', id);
+  });
+}
+/** Reseal the full definition so a skill edit cannot discard private programs or model choices. */
+function detachSkill(tx, row, id) {
+  const data = unpack('assistant', row);
+  if (!data.skillIds?.includes(id)) return;
+  data.skillIds = data.skillIds.filter((skill) => skill !== id);
+  tx.put('assistant', row.id, { ...row, value: pack('assistant', row, data) });
+}
+/** Let an already claimed turn finish with its own copy of the current skill text. */
+export async function claimSkills(tx, agent) {
+  if (!unpack('assistant', agent).skillIds?.length) return [];
+  await tx.lock('assistant', agent.id);
+  const ids = unpack('assistant', await tx.get('assistant', agent.id)).skillIds ?? [];
+  const rows = await tx.getMany('assistant_skill', ids);
+  const ownedRows = new Map(rows.filter((row) => row.project === agent.project).map((row) => [row.id, skillView(row)]));
+  return ids.filter((id) => ownedRows.has(id)).map((id) => ownedRows.get(id));
+}

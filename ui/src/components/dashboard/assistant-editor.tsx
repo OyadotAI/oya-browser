@@ -2,6 +2,7 @@
 'use client';
 import { useState } from 'react';
 import { api, errorMessage } from '@/lib/api-client';
+import { BrowserProfileField, type BrowserProfile } from './assistant-profile';
 import { ModelField, pinFor, type Catalog } from './assistant-model';
 import { SkillsField, CapabilityFields, type Definition, type Skill } from './assistant-capabilities';
 
@@ -11,7 +12,10 @@ interface EditorProps {
   /** Existing record when editing. */ row?: Definition;
   /** First assistant in a new project. */ first?: boolean;
   /** Project-owned choices. */ list: {
+    /** Authorized device presets. */ profiles: BrowserProfile[];
     /** Model options. */ catalog: Catalog;
+    /** Persisted assistants for affected-use counts. */ items: Definition[] | null;
+    /** Forget an independently deleted skill. */ removeSkill: (id: string) => void;
     /** Skill library. */ skills: Skill[];
     /** Integration readiness. */ configured: boolean;
     /** Failure loading refreshed settings. */ error: string;
@@ -30,6 +34,9 @@ function useDefinitionSave({ apiKey, row, saved }: EditorProps) {
     e.preventDefault();
     const data = new FormData(e.currentTarget);
     const body = {
+      ...(data.get('browserProfileId') || row?.browserProfileId
+        ? { browserProfileId: data.get('browserProfileId') || null }
+        : {}),
       name: data.get('name'),
       instructions: data.get('instructions'),
       model: pinFor(data),
@@ -54,6 +61,19 @@ function useDefinitionSave({ apiKey, row, saved }: EditorProps) {
     }
   }
   return { error, busy, submit };
+}
+/** Supply the complete library and saved usage without touching the rest of the form. */
+function EditorSkills({ apiKey, list, row }: EditorProps) {
+  return (
+    <SkillsField
+      apiKey={apiKey}
+      skills={list.skills}
+      selected={row?.skillIds || []}
+      added={list.addSkill}
+      assistants={list.items ?? []}
+      removed={list.removeSkill}
+    />
+  );
 }
 /** Direct labels and a single save action work for keyboard, touch and desktop. */
 export default function AssistantEditor(props: EditorProps) {
@@ -86,8 +106,9 @@ export default function AssistantEditor(props: EditorProps) {
           />
         </label>
         <ModelField apiKey={apiKey} catalog={list.catalog} refresh={list.retry} pin={row?.model} disabled={busy} />
-        <SkillsField apiKey={apiKey} skills={list.skills} selected={row?.skillIds || []} added={list.addSkill} />
-        <CapabilityFields row={row} configured={list.configured} />
+        <BrowserProfileField profiles={list.profiles} saved={row?.browserProfileId} />
+        <EditorSkills {...props} />
+        <CapabilityFields apiKey={apiKey} row={row} configured={list.configured} />
         {error && <p role="alert">{error}</p>}
         <div className="flex gap-3 border-t border-border pt-4">
           <button className="btn-primary h-11" disabled={!!list.error}>

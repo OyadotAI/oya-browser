@@ -1,14 +1,20 @@
 /** Verify first-use, returning and failed-create paths in the project dashboard. */
 import { afterEach, expect, it, vi } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { render, screen, cleanup, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { api } from '@/lib/api-client';
+import type { api } from '@/lib/api-client';
 import AssistantsTab from '@/components/dashboard/assistants-tab';
+const mockApi = vi.hoisted(() => vi.fn<typeof api>());
 vi.mock('@/lib/api-client', async (actual) => ({
   ...(await actual<typeof import('@/lib/api-client')>()),
-  api: vi.fn(),
+  api: (path: string, options: Parameters<typeof api>[1]) =>
+    path.startsWith('/assistants/connections/catalog?')
+      ? Promise.resolve({
+          apps: [{ name: 'Google Calendar', slug: 'googlecalendar', action: 'Read next event' }],
+          nextCursor: null,
+        })
+      : mockApi(path, options),
 }));
-const mockApi = vi.mocked(api);
 const agent = { id: 'a', name: 'Muse', instructions: 'Be brief' };
 afterEach(() => {
   cleanup();
@@ -89,6 +95,7 @@ it('edits a listed assistant in place and preserves the tester and attached skil
   mockApi
     .mockResolvedValueOnce({
       assistants: [old],
+      calendarConfigured: true,
       skills: [{ id: 's', name: 'Compare prices', instructions: 'Use totals.' }],
     })
     .mockResolvedValueOnce({ state: 'ready', canPair: false })
@@ -100,7 +107,7 @@ it('edits a listed assistant in place and preserves the tester and attached skil
   await user.clear(screen.getByLabelText('Name'));
   await user.type(screen.getByLabelText('Name'), 'Atlas');
   await user.click(screen.getByLabelText('Public web browsing'));
-  await user.click(screen.getByLabelText('Google Calendar via Composio'));
+  await user.click(await screen.findByRole('checkbox', { name: 'Google Calendar' }));
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
   expect(await screen.findByRole('heading', { name: 'Atlas' })).toBeTruthy();
   expect((screen.getByLabelText('Message') as HTMLTextAreaElement).value).toBe('Keep my draft');
@@ -175,4 +182,39 @@ it('shows saved skills and connections to a viewer without edit or pairing contr
   expect(screen.getByText('Google Calendar via Composio')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Edit assistant' })).toBeNull();
   expect(mockApi.mock.calls).toHaveLength(1);
+});
+
+it('confirms shared skill deletion, retries failures, and preserves the draft name', async () => {
+  const skill = { id: 'shared', name: 'Bookings', instructions: 'Ask for a date' };
+  const assistants = [
+    { ...agent, name: 'First', skillIds: ['shared'] },
+    { ...agent, id: 'b', name: 'Second', skillIds: ['shared'] },
+  ];
+  let attempts = 0;
+  mockApi.mockImplementation(async (path) => {
+    if (path === '/assistants') return { assistants, skills: [skill] };
+    if (path === '/assistants/skills/shared') {
+      if (!attempts++) throw Error('Deletion unavailable');
+      return undefined;
+    }
+    return { state: 'disconnected', qr: null };
+  });
+  const user = userEvent.setup();
+  render(<AssistantsTab apiKey="fixture" />);
+  await user.click(await screen.findByRole('button', { name: 'Edit assistant' }));
+  const name = screen.getByRole('textbox', { name: 'Name' });
+  await user.clear(name);
+  await user.type(name, 'Draft');
+  const remove = screen.getByRole('button', { name: 'Delete skill Bookings' });
+  await user.click(remove);
+  expect(await screen.findByText(/2 saved assistants use this skill/)).toBeTruthy();
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+  expect(mockApi.mock.calls.filter(([url]) => String(url).includes('/skills/shared'))).toHaveLength(0);
+  await user.click(remove);
+  await user.click(screen.getByRole('button', { name: 'Delete skill' }));
+  expect((await screen.findByRole('alert')).textContent).toContain('Deletion unavailable');
+  await user.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByText('Bookings deleted.')).toBeTruthy();
+  expect((name as HTMLInputElement).value).toBe('Draft');
+  expect(screen.queryByRole('checkbox', { name: 'Bookings' })).toBeNull();
 });

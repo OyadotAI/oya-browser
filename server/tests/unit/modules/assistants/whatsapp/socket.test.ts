@@ -123,3 +123,46 @@ it('binds calendar commands and replies to the verified sender when a phone numb
   assert.equal(await svc.store.get('assistant_calendar', original.calendarIdentity), null);
   await disconnect(project, a.id);
 });
+it('reconciles an abandoned send on the same socket without resending the message', async (t) => {
+  const project = (await svc.project('same-owner-recovery')).id;
+  const a = await create(project, { name: 'Assistant', instructions: 'Brief' });
+  await connect(project, a.id);
+  const d = await acquire(await svc.store.get('assistant_device', a.id), 'owner');
+  const { submit } = await import('../../../../../src/modules/assistants/inbox.ts');
+  const result = await submit(
+    project,
+    a.id,
+    'whatsapp',
+    { contact: 'fixture', messageId: 'one', text: 'Hi' },
+    svc.store,
+    d,
+  );
+  const turn = await svc.store.get('assistant_turn', result.id);
+  await processThread(turn.thread, svc, async () => 'Hello');
+  let sends = 0;
+  const socket = {
+    sendMessage: async () => {
+      sends++;
+      t.mock.method(
+        svc.store,
+        'transact',
+        async () => {
+          throw Error('receipt write failed');
+        },
+        { times: 1 },
+      );
+      return { key: { id: 'accepted' } };
+    },
+  };
+  await assert.rejects(flush(d, socket), /receipt write failed/);
+  await flush(d, socket);
+  const uncertain = await svc.store.get('assistant_delivery', turn.id);
+  assert.equal(uncertain.uncertain, true);
+  const { acknowledge } = await import('../../../../../src/modules/assistants/whatsapp/outbox.ts');
+  const ack = [{ key: { fromMe: true, id: uncertain.providerId }, update: { status: 2 } }];
+  await acknowledge(d, ack);
+  await acknowledge(d, ack);
+  assert.equal((await svc.store.get('assistant_delivery', turn.id)).state, 'submitted');
+  assert.equal(sends, 1);
+  await disconnect(project, a.id);
+});

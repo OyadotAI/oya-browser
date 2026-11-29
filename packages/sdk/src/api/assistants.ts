@@ -1,12 +1,25 @@
 /** Managed assistant definitions and durable conversational messages for a project's backend. */
+import type { AssistantProgram, AssistantProgramRevision, ProgramPreview } from './assistant-program.js';
 import { segment } from '../client.js';
 import type { HttpRef } from './shapes.js';
 
 /** Instructions and display name chosen by the builder. */
 export interface AssistantDefinition {
+  /** Optional device preset for fresh, signed-out browsers. */ browserProfileId?: string | null;
   /** Project-owned skills to apply when replying. */ skillIds?: string[];
   /** Enabled first-party plugins. */ plugins?: 'public-web'[];
-  /** Apps contacts may connect to their own account. */ connections?: 'googlecalendar'[];
+  /** Apps enabled for the assistant. */ connections?: (
+    | 'googlecalendar'
+    | 'hackernews'
+    | 'jira'
+    | 'clickup'
+    | 'linkedin'
+    | 'facebook'
+    | 'gmail'
+    | 'slack'
+    | 'googledrive'
+    | 'googlesheets'
+  )[];
   /** Pin a supported project model or inherit the default. */
   model?: { /** Provider identifier. */ provider: string; /** Model identifier. */ model: string } | null;
   /** Public name for this assistant. */
@@ -29,6 +42,16 @@ export interface AssistantMessage {
   text: string;
   /** Saved response after completion. */
   reply?: string | null;
+  /** A private terminal observer is still updating the receipt. */ tracePending?: boolean;
+  /** Execution metadata present only on private dashboard test receipts. */
+  trace?: {
+    /** Lifecycle name or registered tool. */ name: string;
+    /** Operation or observer result. */ status: string;
+    /** Workflow that owns the step. */ workflow?: string;
+    /** One-based step position. */ step?: number;
+    /** Registered function name. */ tool?: string;
+    /** Safe failure category. */ reason?: string;
+  }[];
   /** WhatsApp transport status after a reply is saved. */
   delivery?: 'queued' | 'unknown' | 'submitted';
 }
@@ -78,6 +101,8 @@ const gateways = (http: HttpRef) => ({
 const skills = (http: HttpRef) => ({
   /** List available reusable instructions. */
   listSkills: async () => (await http().request<AssistantList>('GET', '/api/assistants')).skills,
+  /** Permanently remove a project skill and detach it from every assistant. */
+  deleteSkill: (id: string) => http().request<void>('DELETE', '/api/assistants/skills/' + segment(id, 'skill ID')),
   /** Save instructions once for several assistants. */
   createSkill: (body: Omit<AssistantSkill, 'id'>) =>
     http().request<AssistantSkill>('POST', '/api/assistants/skills', body),
@@ -97,6 +122,24 @@ const definitions = (http: HttpRef) => ({
   remove: (id: string) => http().request<void>('DELETE', path(id)),
 });
 
+/** Explicit sample input for one draft event or tool. */
+export interface AssistantSampleRequest {
+  /** Assistant-owned events and callable tools. */ program: AssistantProgram;
+  /** Selects the execution contract. */ kind: 'event' | 'tool';
+  /** Display or callable name used to identify this entry. */ name: string;
+  /** JSON arguments supplied to the selected function. */ input: unknown;
+}
+/** Author and test the same assistant-owned logic as the dashboard. */
+const programs = (http: HttpRef) => ({
+  /** Load a saved program and its revision. */
+  getProgram: (id: string) => http().request<AssistantProgramRevision>('GET', path(id) + '/program'),
+  /** Replace a program if its revision is still current. */
+  saveProgram: (id: string, body: AssistantProgramRevision) =>
+    http().request<AssistantProgramRevision>('PUT', path(id) + '/program', body),
+  /** Preview a draft without delivering a message. */
+  testProgram: (id: string, body: AssistantSampleRequest) =>
+    http().request<ProgramPreview>('POST', path(id) + '/program/test', body),
+});
 /** Contact messages and memory operations. */
 const conversations = (http: HttpRef) => ({
   /** Submit a contact message for asynchronous processing. */
@@ -113,6 +156,7 @@ const conversations = (http: HttpRef) => ({
 export const assistantApi = (http: HttpRef) => ({
   ...definitions(http),
   ...skills(http),
+  ...programs(http),
   ...conversations(http),
   ...gateways(http),
 });

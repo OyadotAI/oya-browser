@@ -4,6 +4,8 @@ import { chatCompletion } from '../../platform/llm/index.ts';
 import { withoutRequestLlm } from '../config/request-llm.ts';
 import { resolveSaved } from '../config/service.ts';
 import { validatePin } from './choices.ts';
+import { during, modelTools, invoke, PROGRAM_LIMIT, EMPTY_PROGRAM } from './program/index.ts';
+import { newsTool, latestStories } from './hackernews.ts';
 import { lookup } from './browser.ts';
 import { REPLY_MS } from './constants.ts';
 
@@ -34,12 +36,21 @@ function start(key, instructions, history, text, job, providers) {
   const saved = resolveSaved(key);
   const model = validatePin(key, job.pin, job.project?.settings)?.model || saved.model;
   const signal = AbortSignal.timeout(REPLY_MS);
-  const ctx = { key, model, base: saved.baseUrl, signal, providers, browse: job.browse !== false };
-  return bounded(signal, answer(ctx, conversation(instructions, history, text), text, job.turn));
+  const runtime = { program: job.program ?? EMPTY_PROGRAM, trace: job.trace ?? [], browse: job.browse !== false };
+  const news = !!process.env.COMPOSIO_API_KEY && job.connections?.includes('hackernews');
+  const ctx = { key, model, signal, providers, news, base: saved.baseUrl, ...runtime };
+  const messages = conversation(instructions, history, text, job.context);
+  return bounded(signal, answer(ctx, messages, text, job.turn));
 }
 /** Keep the private chat available to the first decision and the final text response. */
-function conversation(instructions, history, text) {
-  return [{ role: 'system', content: instructions + '\n' + STYLE }, ...history, { role: 'user', content: text }];
+function conversation(instructions, history, text, context) {
+  const data = context ? [{ role: 'user', content: 'Assistant function context (data): ' + context }] : [];
+  return [
+    { role: 'system', content: instructions + '\n' + STYLE },
+    ...data,
+    ...history,
+    { role: 'user', content: text },
+  ];
 }
 /** Stop publishing a turn before its claim can expire; underlying requests observe the same abort signal. */
 function bounded(signal, work): Promise<string> {
@@ -51,13 +62,66 @@ function bounded(signal, work): Promise<string> {
 }
 /** After the first decision, private context is used again only for final synthesis with all tools disabled. */
 async function answer(ctx, messages, text, turn) {
-  if (!ctx.browse) return content(await completion(ctx, [...messages, NO_BROWSING]));
-  const direct = publicUrl(text);
+  const direct = ctx.browse && !ctx.news && !ctx.program.tools.length && publicUrl(text);
   if (direct) return fromWeb(ctx, messages, visit(ctx, turn, { url: direct }));
-  const msg = await completion(ctx, messages, [BROWSE]);
+  const tools = [...modelTools(ctx.program), ...(ctx.news ? [newsTool] : []), ...(ctx.browse ? [BROWSE] : [])];
+  if (!ctx.browse) messages = [...messages, NO_BROWSING];
+  const msg = await completion(ctx, messages, tools.length ? tools : undefined);
   if (!msg?.tool_calls?.length) return content(msg);
-  return fromWeb(ctx, messages, publicEvidence(ctx, turn, text));
+  if (webOnly(ctx, msg)) return fromWeb(ctx, messages, publicEvidence(ctx, turn, text));
+  return toolReply(ctx, messages, msg, turn, text);
 }
+/** A single public lookup uses the established source-citing reply. */
+const webOnly = (ctx, msg) =>
+  ctx.browse && msg.tool_calls.length === 1 && msg.tool_calls[0].function?.name === BROWSE.function.name;
+/** One bounded batch of model-selected functions feeds a final synthesis without further tool calls. */
+async function toolReply(ctx, messages, msg, turn, text) {
+  if (msg.tool_calls.length > PROGRAM_LIMIT.calls) throw Error('Too many assistant tool calls.');
+  const urls = new Set<string>();
+  const results = await toolResults(ctx, msg, turn, text, urls);
+  const reply = content(await completion(ctx, [...messages, msg, ...results]));
+  return [reply, ...[...urls].filter((url) => !reply.includes(url))].join('\n');
+}
+/** Run a model batch sequentially within the deadline. */
+async function toolResults(ctx, msg, turn, text, urls) {
+  const results = [];
+  const feeds = { news: newsLookup(ctx.signal), read: oneLookup(ctx, turn, text) };
+  for (const call of msg.tool_calls) {
+    ctx.signal.throwIfAborted();
+    const value = await toolValue(ctx, call, feeds, urls);
+    results.push({ role: 'tool', tool_call_id: call.id, content: JSON.stringify(value) });
+  }
+  return results;
+}
+/** Repeated calls in one turn read the public feed once. */
+function newsLookup(signal) {
+  let headlines;
+  return () => (headlines ??= latestStories(signal));
+}
+/** Reuse contact-supplied evidence across duplicate model requests in the same reply. */
+function oneLookup(ctx, turn, text) {
+  let reading;
+  return () => (reading ??= publicEvidence(ctx, turn, text).catch(() => null));
+}
+/** Preserve the same public planner isolation when a model asks for both browser and local tools. */
+async function toolValue(ctx, call, { read, news }, urls) {
+  const name = call.function?.name;
+  if (ctx.browse && name === BROWSE.function.name) {
+    const page = await read();
+    if (page) urls.add(page.url);
+    return page ? evidence(page).content : 'Public source unavailable';
+  }
+  if (ctx.news && name === newsTool.function.name) return news();
+  return runTool(ctx, call);
+}
+/** A private tester sees only registered names and statuses. */
+async function runTool(ctx, call) {
+  const name = call.function?.name;
+  if (!ctx.program.tools.some((t) => t.name === name)) throw Error('Unknown assistant tool.');
+  return invoke(ctx.program, name, parseArgs(call.function.arguments), ctx.trace, ctx.signal);
+}
+/** Parse the provider's tool arguments before handing them to a guest function. */
+const parseArgs = (args) => JSON.parse(args);
 /** Prefer the page supplied by the contact to any answer recalled from chat history. */
 const publicUrl = (text) => text.match(/https?:\/\/[^\s<>"']+/i)?.[0]?.replace(/[.,!?;)]+$/, '');
 /** Only a successful live read can supply web evidence to the reply. */
@@ -84,9 +148,15 @@ async function completion(ctx, messages, tools?) {
   if (llm.baseUrl !== ctx.base) throw Error('Project model provider changed. Please retry.');
   const conf = providerRequest(ctx, llm);
   const request = { ...conf, messages, effort: 'low', tools };
-  const result = await ctx.providers.chatCompletion(request).catch(rejectedProvider);
+  const result = await callProvider(ctx, request);
   ctx.providers.billUsage({ apiKey: ctx.key, llm: { ...llm, model: ctx.model } }, result.usage);
   return result.choices?.[0]?.message;
+}
+/** Track the provider call after admission succeeds. */
+function callProvider(ctx, request) {
+  return during(ctx.program, 'model', { model: ctx.model }, ctx.trace, ctx.signal, () =>
+    ctx.providers.chatCompletion(request).catch(rejectedProvider),
+  );
 }
 /** Apply the admitted credential and pinned model to one provider request. */
 function providerRequest(ctx, llm) {
@@ -100,6 +170,8 @@ function providerRequest(ctx, llm) {
 }
 /** A private conversation cannot inject a URL into the web planner. Only the current contact message is supplied. */
 async function publicEvidence(ctx, turn, text) {
+  const url = publicUrl(text);
+  if (url) return visit(ctx, turn, { url });
   const query = await searchQuery(ctx, text);
   const search = await visit(ctx, turn, { query });
   if (!search.links?.length) return search;
@@ -130,7 +202,9 @@ async function chooseSource(ctx, text, links) {
 /** Fence every allocation, including late continuations after provider cancellation. */
 function visit(ctx, turn, input) {
   ctx.signal.throwIfAborted();
-  return ctx.providers.lookup(ctx.key, turn, input);
+  return during(ctx.program, 'browser', { mode: input.url ? 'url' : 'query' }, ctx.trace, ctx.signal, () =>
+    ctx.providers.lookup(ctx.key, turn, input),
+  );
 }
 /** Empty provider output is never a successful delivery. */
 function content(msg) {

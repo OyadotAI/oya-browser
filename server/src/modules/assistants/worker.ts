@@ -14,8 +14,9 @@ import { pack, unpack, view, resultPayload } from './records.ts';
 import { outbox, notifyDevice, typing, startDevices, stopDevices } from './whatsapp/index.ts';
 import { dispatch } from './dispatch.ts';
 import { recoverLookups } from './browser.ts';
-import { calendarReply, mayRead, recoverCalendars } from './calendar/store.ts';
-import { assignedSkills } from './skills.ts';
+import { calendarIntent, calendarReply, mayRead, recoverCalendars } from './calendar/store.ts';
+import { claimSkills } from './skills.ts';
+import { snapshot, event, observe, runtimeTrace, PROGRAM_LIMIT } from './program/index.ts';
 import { respond } from './model.ts';
 
 /** Claim one queued turn before touching the model. */
@@ -26,15 +27,20 @@ async function claim(tx, id, now) {
   const agent = await tx.get('assistant', thread.assistant);
   const project = await tx.get('project', thread.project);
   if (!agent || !turn || !project?.key || project.deletedAt) return null;
+  return claimSnapshot(tx, thread, turn, agent, project, now);
+}
+/** Read shared skill instructions and claim the corresponding assistant turn together. */
+async function claimSnapshot(tx, thread, turn, agent, project, now) {
   const live = await activeDevice(tx, turn);
-  return takeLease(tx, thread, turn, agent, project, now, live);
+  const skills = live && ordinary(turn) ? await claimSkills(tx, agent) : [];
+  return { ...takeLease(tx, thread, turn, agent, project, now, live), skills };
 }
 /** Persist the claim before issuing an external call. */
 function takeLease(tx, thread, turn, agent, project, now, live) {
   const token = randomUUID();
   tx.put('assistant_thread', thread.id, { ...thread, state: 'running', token, until: now + LEASE_MS });
   tx.put('assistant_turn', turn.id, { ...turn, state: 'running' });
-  return { thread, turn, agent, project, token, interrupted: !live || thread.state === 'running' };
+  return { thread, turn, agent, project, token, live, interrupted: !live || thread.state === 'running' };
 }
 /** Only the claimant can publish. Erasure or a newer lease fences late workers. */
 async function finish(tx, job, reply: string | null) {
@@ -42,16 +48,27 @@ async function finish(tx, job, reply: string | null) {
   if (thread?.token !== job.token || !(await tx.get('assistant_turn', job.turn.id))) return;
   if (!(await activeDevice(tx, job.turn)) || (job.fence && !(await mayRead(tx, job.fence)))) reply = null;
   const text = unpack('turn', job.turn).text;
+
+  prepareTrace(job, reply);
   advance(tx, thread, text, job.private ? null : reply);
-  await saveResult(tx, { ...job.turn, ...(job.fence && { calendarFence: job.fence }) }, text, reply, job.private);
+  return saveResult(tx, { ...job.turn, ...(job.fence && { calendarFence: job.fence }) }, text, reply, job.private);
+}
+/** The test client can keep polling a committed reply while its terminal observer finishes. */
+function prepareTrace(job, reply) {
+  if (job.turn.channel !== 'test' || !job.trace) return;
+  const name = reply ? 'turn.completed' : 'turn.failed';
+  const pending = !!snapshot(job.agent).program.events[name];
+  job.turn.trace = [...job.trace, { name, status: pending ? 'handler pending' : 'observed' }];
+  if (pending) job.turn.traceUntil = Date.now() + PROGRAM_LIMIT.wall;
 }
 /** Publish the saved reply and delivery atomically. */
 async function saveResult(tx, turn, text, reply, privateCalendar) {
   const state = reply ? 'completed' : 'failed';
   const payload = resultPayload(turn, text, reply, privateCalendar);
   tx.put('assistant_turn', turn.id, { ...turn, state, ...payload, expiresAt: Date.now() + RECEIPT_TTL_MS });
-  await outbox(tx, turn, reply);
+  const queued = await outbox(tx, turn, reply, !privateCalendar);
   notify(tx, turn, state);
+  return { state, queued, value: payload.value };
 }
 /** Deliver only opaque references in project events. */
 function notify(tx, turn, state) {
@@ -89,34 +106,80 @@ async function perform(service, job, answer) {
   const stopTyping = job.interrupted ? undefined : typing(job.turn);
   let reply: string | null = null;
   try {
-    if (!job.interrupted) reply = await replyTo(service, job, answer);
+    reply = await claimedReply(service, job, answer);
   } finally {
     stopTyping?.();
     await publish(service, job, reply);
   }
 }
+/** Determine receipt privacy before any provider call or recovery can fail. */
+async function claimedReply(service, job, answer) {
+  job.private = !ordinary(job.turn);
+  if (!job.interrupted) return replyTo(service, job, answer);
+  if (job.live && !job.private) job.trace = runtimeTrace(job.turn.channel === 'test');
+  return null;
+}
+/** A recovered ordinary turn may report failure without replaying work or running private commands. */
+const ordinary = (turn) => !calendarIntent(unpack('turn', turn).text);
 /** Notify the device after the reply and its outbox row have committed. */
 async function publish(service, job, reply) {
-  await service.store.transact((tx) => finish(tx, job, reply));
+  const result = await service.store.transact((tx) => finish(tx, job, reply));
+  if (result && job.trace) await terminal(service, job, result);
   if (job.turn.channel === 'whatsapp') notifyDevice(job.turn.assistant);
 }
 /** A new model turn sees only this assistant and this contact's prior messages. */
 async function replyTo(service, job, answer) {
   const text = unpack('turn', job.turn).text;
   const calendar = await calendarReply(job.turn, text);
-  if (!calendar) return modelReply(service, job, text, answer);
-  job.private = true;
+  if (!calendar) return programmedReply(service, job, text, answer);
   job.fence = 'fence' in calendar ? calendar.fence : null;
   return calendar.reply;
 }
+/** Run ordinary hooks around a reply; privileged contact commands bypass builder code. */
+async function programmedReply(service, job, text, answer) {
+  const { program } = snapshot(job.agent);
+  job.trace = runtimeTrace(job.turn.channel === 'test');
+  await started(program, job);
+  const input = { text, channel: job.turn.channel };
+  const received = program.events['message.received'] ? await event(program, 'message.received', input, job.trace) : {};
+  let reply = received.reply ?? (await modelReply(service, job, text, answer, program, received.context));
+  if (program.events['reply.prepared']) reply = await event(program, 'reply.prepared', { ...input, reply }, job.trace);
+  return reply.slice(0, LIMITS.text);
+}
+/** Start observing only after privileged commands have been excluded. */
+async function started(program, job) {
+  const info = turnInfo(job);
+  if (job.turn.firstContact) await observe(program, 'contact.first_seen', info, job.trace);
+  await observe(program, 'turn.started', info, job.trace);
+}
+/** Safe metadata for post-commit observers. */
+const turnInfo = (job) => ({ channel: job.turn.channel, messageId: job.turn.id });
+/** Run observers only on committed transitions and never inside a retryable transaction. */
+async function terminal(service, job, result) {
+  const { program } = snapshot(job.agent);
+  await observe(program, 'turn.' + result.state, turnInfo(job), job.trace);
+  if (result.queued) await observe(program, 'whatsapp.reply.queued', turnInfo(job), job.trace);
+  if (job.turn.channel === 'test') await service.store.transact((tx) => saveTrace(tx, job, result.value));
+}
+/** A late observer cannot recreate a deleted test receipt. */
+async function saveTrace(tx, job, committedValue) {
+  const row = await tx.get('assistant_turn', job.turn.id);
+  if (row?.value === committedValue) tx.put('assistant_turn', row.id, { ...row, trace: job.trace, traceUntil: null });
+}
 /** A normal text sees private skills but never a calendar code or event. */
-async function modelReply(service, job, text, answer) {
+async function modelReply(service, job, text, answer, program, context) {
   const key = service.projectKey(job.project);
   const definition = view(job.agent);
-  const skills = await assignedSkills(service.store, job.agent.project, definition.skillIds);
+  const skills = job.skills;
   const instructions = [definition.instructions, ...skills.map((s) => s.name + '\n' + s.instructions)].join('\n\n');
-  const options = { ...job, pin: definition.model, browse: definition.plugins.includes('public-web') };
+  const options = replyOptions(job, definition, program, context);
   return (await answer(key, instructions, memory(job.thread), text, options)).slice(0, LIMITS.text);
+}
+/** Freeze the assistant settings used by the current turn. */
+function replyOptions(job, definition, program, context) {
+  const turn = { ...job.turn, browserProfileId: definition.browserProfileId };
+  const browse = definition.plugins.includes('public-web');
+  return { ...job, turn, program, context, pin: definition.model, connections: definition.connections, browse };
 }
 /** Recover queued messages and expired claims without overlapping scans on one replica. */
 async function scan() {

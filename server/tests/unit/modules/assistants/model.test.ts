@@ -110,3 +110,201 @@ it('does not offer a web tool or open direct URLs when public browsing is off', 
   assert.deepEqual(f.pages, []);
   assert.equal(f.requests[0].tools, undefined);
 });
+
+it('executes a model-selected function and gives its real output to the final reply', async () => {
+  const program = {
+    events: {},
+    tools: [
+      {
+        name: 'greet',
+        description: 'Welcome a member',
+        kind: 'function',
+        inputs: ['name'],
+        code: "return 'Hi '+input.name;",
+      },
+    ],
+  };
+  const trace = [];
+  const f = fake([
+    { tool_calls: [{ id: 'greeting', type: 'function', function: { name: 'greet', arguments: '{"name":"Sam"}' } }] },
+    { content: 'Hi Sam' },
+  ]);
+  assert.equal(
+    await respond(key, 'Be brief', [], 'Hello', { ...job, program, trace, browse: false }, f.services),
+    'Hi Sam',
+  );
+  assert.equal(f.requests[0].tools[0].function.name, 'greet');
+  assert.deepEqual(f.requests[1].messages.at(-1), { role: 'tool', tool_call_id: 'greeting', content: '"Hi Sam"' });
+  assert.equal(f.requests[1].tools, undefined);
+  assert.deepEqual(trace, [{ name: 'greet', status: 'completed' }]);
+});
+it('offers custom tools for URL messages without forcing a browser lookup', async () => {
+  const program = {
+    events: {},
+    tools: [
+      { kind: 'function', name: 'format_link', inputs: [], description: 'Format a link', code: "return 'Saved';" },
+    ],
+  };
+  const f = fake([
+    { tool_calls: [{ id: 'f', function: { name: 'format_link', arguments: '{}' } }] },
+    { content: 'Saved' },
+  ]);
+  assert.equal(
+    await respond(key, 'Be brief', [], 'Format https://example.test', { ...job, program }, f.services),
+    'Saved',
+  );
+  assert.equal(f.pages.length, 0);
+});
+it('reuses contact URL evidence for duplicate model browser calls', async () => {
+  const call = { function: { name: 'read_public_web', arguments: '{}' } };
+  const f = fake([
+    {
+      tool_calls: [
+        { ...call, id: 'one' },
+        { ...call, id: 'two' },
+      ],
+    },
+    { content: 'Open Sunday.' },
+  ]);
+  const program = {
+    events: {},
+    tools: [{ name: 'example', description: 'test', kind: 'function', inputs: [], code: 'return 1;' }],
+  };
+  await respond(key, 'Brief', [], 'Read https://example.test/hours', { ...job, program }, f.services);
+  assert.deepEqual(f.pages, [{ url: 'https://example.test/hours' }]);
+  assert.deepEqual(
+    f.requests
+      .at(-1)
+      .messages.slice(-2)
+      .map((m) => m.tool_call_id),
+    ['one', 'two'],
+  );
+});
+
+it('traces real provider calls and repeated workflow steps in execution order', async () => {
+  const { runtimeTrace } = await import('../../../../src/modules/assistants/program/index.ts');
+  const tool = {
+    name: 'greet',
+    kind: 'function',
+    inputs: ['name'],
+    description: 'Greet',
+    code: "return {name: input.name+'!'};",
+  };
+  const flow = {
+    name: 'welcome',
+    kind: 'workflow',
+    inputs: ['name'],
+    description: 'Welcome',
+    steps: [
+      { tool: 'greet', from: 'input' },
+      { tool: 'greet', from: 'previous' },
+    ],
+  };
+  const call = { id: 'one', function: { name: 'welcome', arguments: '{"name":"Jo"}' } };
+  const run = (tools, trace) =>
+    respond(
+      key,
+      'Brief',
+      [],
+      'Hi',
+      { ...job, trace, browse: false, program: { tools, events: {} } },
+      fake([{ tool_calls: [call] }, { content: 'Hello' }]).services,
+    );
+  const trace = runtimeTrace(true);
+  await run([tool, flow], trace);
+  assert.deepEqual(
+    trace.map((e) => e.name),
+    [
+      'model.started',
+      'model.succeeded',
+      'workflow.started',
+      'workflow.step.started',
+      'greet',
+      'workflow.step.succeeded',
+      'workflow.step.started',
+      'greet',
+      'workflow.step.succeeded',
+      'workflow.succeeded',
+      'model.started',
+      'model.succeeded',
+    ],
+  );
+  const failed = runtimeTrace(true);
+  await assert.rejects(run([{ ...tool, code: 'throw Error("private")' }, flow], failed));
+  const step = failed.find((e) => e.name === 'workflow.step.failed');
+  assert.deepEqual([step.workflow, step.tool, step.step, step.reason], ['welcome', 'greet', 1, 'Operation failed']);
+  assert.equal(failed.at(-1).name, 'workflow.failed');
+  assert.doesNotMatch(JSON.stringify(failed), /private/);
+});
+
+it('runs a three-step welcome with inferred arguments and an explicit first-step result through the model', async () => {
+  const fn = (name, inputs, code) => ({ name, inputs, code, kind: 'function', description: name });
+  const tools = [
+    fn('greet_contact', ['name'], "return {greeting:'Hi '+input.name};"),
+    fn('print_home', ['home', 'address'], 'return input;'),
+    fn('offer_help', ['greeting'], "return input.greeting+'!';"),
+    {
+      name: 'welcome',
+      description: 'Welcome',
+      kind: 'workflow',
+      inputs: ['name'],
+      steps: [
+        { tool: 'greet_contact', from: 'input' },
+        { tool: 'print_home', from: 'input' },
+        { tool: 'offer_help', from: 1 },
+      ],
+    },
+  ];
+  const args = { name: 'Sam', home: 'Flat 2', address: '10 High Street' };
+  const f = fake([
+    { tool_calls: [{ id: 'one', function: { name: 'welcome', arguments: JSON.stringify(args) } }] },
+    { content: 'Hi Sam!' },
+  ]);
+  const reply = await respond(
+    key,
+    'Brief',
+    [],
+    'Hello',
+    { ...job, browse: false, program: { events: {}, tools } },
+    f.services,
+  );
+  assert.deepEqual(f.requests[0].tools.at(-1).function.parameters.required, Object.keys(args));
+  assert.equal(f.requests[1].messages.at(-1).content, '"Hi Sam!"');
+  assert.equal(reply, 'Hi Sam!');
+});
+
+it('uses the enabled news connection with fixed public arguments and synthesizes the retrieved titles', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(url, 'https://backend.composio.dev/api/v3.1/tools/execute/HACKERNEWS_GET_LATEST_POSTS');
+    assert.deepEqual(JSON.parse(init.body).arguments, { size: 3, tags: ['story'] });
+    return Response.json({ successful: true, data: { hits: [{ title: 'Public story', objectID: '123' }] } });
+  });
+  const old = process.env.COMPOSIO_API_KEY;
+  process.env.COMPOSIO_API_KEY = 'fixture';
+  t.after(() => {
+    if (old === undefined) delete process.env.COMPOSIO_API_KEY;
+    else process.env.COMPOSIO_API_KEY = old;
+  });
+  const name = 'HACKERNEWS_GET_LATEST_POSTS';
+  const call = {
+    tool_calls: [{ id: 'news', type: 'function', function: { name, arguments: '{"injected":"private"}' } }],
+  };
+  const f = fake([call, { content: 'Public story' }]);
+  assert.equal(
+    await respond(key, '', [], 'Hacker News', { ...job, browse: false, connections: ['hackernews'] }, f.services),
+    'Public story',
+  );
+  assert.deepEqual(
+    f.requests[0].tools.map((t) => t.function.name),
+    [name],
+  );
+  assert.deepEqual(JSON.parse(f.requests[1].messages.at(-1).content), [
+    { title: 'Public story', url: 'https://news.ycombinator.com/item?id=123' },
+  ]);
+  const disabled = fake([call]);
+  await assert.rejects(
+    respond(key, '', [], 'News', { ...job, browse: false }, disabled.services),
+    /Unknown assistant tool/,
+  );
+  assert.equal(disabled.requests[0].tools, undefined);
+});

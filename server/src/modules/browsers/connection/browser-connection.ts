@@ -3,6 +3,7 @@
  * (admission, persona, registration, welcome, heartbeat) and routes every later
  * message to its handler. Each stage lives in its own module.
  */
+import { control } from '../../control/service.ts';
 import { fingerprint } from '../../../platform/audit.ts';
 import { transientPersona, isPublicPersona } from '../../personas/index.ts';
 import { registry } from '../registry.ts';
@@ -180,18 +181,28 @@ const unclaimed = new Map<string, BrowserConnection>();
 async function acquireAdmission(conn: BrowserConnection, msg) {
   const admitted = await admit(msg);
   conn.cloudVerified = await checkEnrolment(admitted.browserId, msg.enrollment_token, msg.persona);
+  const prefs = isPublicPersona(msg.persona) ? await lookupSettings(admitted, msg.persona) : undefined;
   if (!conn.isOpen()) return false;
-  claimSlot(conn, admitted, msg);
+  claimSlot(conn, admitted, msg, prefs);
   return true;
 }
 
+/** Read settings only from the lookup that owns the enrolled session and project. */
+async function lookupSettings(admitted, persona) {
+  const row = await control().store.get('assistant_lookup', admitted.browserId);
+  if (!row) return undefined;
+  if (row.persona !== persona || row.project !== (await control().project(admitted.apiKey)).id)
+    throw Error('Public lookup enrollment mismatch');
+  return row.settings;
+}
+
 /** Replaces any prior socket for `browserId`, takes the persona slot, and records the pre-registry claim. */
-function claimSlot(conn: BrowserConnection, admitted: Admitted, msg) {
+function claimSlot(conn: BrowserConnection, admitted: Admitted, msg, prefs) {
   claimRegistered(admitted.browserId, admitted.apiKey);
   clearPending(admitted.browserId, admitted.apiKey);
   Object.assign(conn, admitted);
   conn.persona = isPublicPersona(msg.persona)
-    ? container.personas.acquire(transientPersona(msg.persona, fingerprint(conn.apiKey)), conn.browserId)
+    ? container.personas.acquire(transientPersona(msg.persona, fingerprint(conn.apiKey), prefs), conn.browserId)
     : takePersona(conn.apiKey, conn.browserId, msg.persona, msg.host_platform);
   unclaimed.set(conn.browserId, conn);
 }

@@ -2,6 +2,9 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import { Code2, Plus, Pencil } from 'lucide-react';
+import { DraftCache } from './assistant-program/cache';
+import { ProgramTabs } from './assistant-program/tabs';
+import type { BrowserProfile } from './assistant-profile';
 import AssistantWhatsApp from './assistant-whatsapp';
 import AssistantDelete from './assistant-delete';
 import AssistantEditor from './assistant-editor';
@@ -10,8 +13,21 @@ import { ModelSettings, type Catalog, type Pin } from './assistant-model';
 import AssistantTester from './assistant-tester';
 import { api, errorMessage } from '@/lib/api-client';
 
+const CONNECTION_NAMES: Record<string, string> = {
+  googlecalendar: 'Google Calendar via Composio',
+  hackernews: 'Hacker News',
+  jira: 'Jira',
+  clickup: 'ClickUp',
+  linkedin: 'LinkedIn',
+  facebook: 'Facebook',
+  gmail: 'Gmail',
+  slack: 'Slack',
+  googledrive: 'Google Drive',
+  googlesheets: 'Google Sheets',
+};
 /** Project overview delivered together to keep editor assignments consistent. */
 interface Overview {
+  /** Profiles available to this project. */ browserProfiles?: BrowserProfile[];
   /** Definitions visible to the project. */ assistants: Assistant[];
   /** Project skills. */ skills?: Skill[];
   /** App connection readiness. */ calendarConfigured?: boolean;
@@ -22,6 +38,7 @@ interface Overview {
 function useOverview(apiKey: string) {
   const [items, setItems] = useState<Assistant[] | null>(null);
   const [catalog, setCatalog] = useState<Catalog>({ provider: '', defaultModel: '', models: [] });
+  const [profiles, setProfiles] = useState<BrowserProfile[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [configured, setConfigured] = useState(false);
   const [readOnly, setReadOnly] = useState(false);
@@ -38,6 +55,7 @@ function useOverview(apiKey: string) {
       .then((v) => {
         if (!controller.signal.aborted) {
           setItems(v.assistants);
+          setProfiles(v.browserProfiles || []);
           setSkills(v.skills || []);
           setConfigured(!!v.calendarConfigured);
           setReadOnly(!!v.readOnly);
@@ -62,7 +80,7 @@ function useOverview(apiKey: string) {
     fetching.current.abort();
     retry();
   };
-  return { items, skills, configured, readOnly, error, retry, catalog, setItems, setSkills, invalidate };
+  return { items, profiles, skills, configured, readOnly, error, retry, catalog, setItems, setSkills, invalidate };
 }
 /** Apply confirmed changes to the list while preserving selection and drafts. */
 function useList(apiKey: string) {
@@ -78,6 +96,15 @@ function useList(apiKey: string) {
   const updateModel = (pin: Pin | null) =>
     setItems((prev) => prev?.map((a) => (a.id === current?.id ? { ...a, model: pin } : a)) || []);
   const addSkill = (s: Skill) => setSkills((prev) => [...prev.filter((x) => x.id !== s.id), s]);
+  const removeSkill = (id: string) => {
+    overview.invalidate();
+    setSkills((prev) => prev.filter((s) => s.id !== id));
+    setItems(
+      (prev) =>
+        prev?.map((a) => (a.skillIds?.includes(id) ? { ...a, skillIds: a.skillIds.filter((s) => s !== id) } : a)) ??
+        null,
+    );
+  };
   const removed = (row: Assistant, latest?: Assistant[]) => {
     overview.invalidate();
     const index = items?.findIndex((item) => item.id === row.id) ?? 0;
@@ -85,7 +112,7 @@ function useList(apiKey: string) {
     select((remaining[index] ?? remaining.at(-1))?.id ?? null);
     setItems(remaining);
   };
-  return { ...overview, removed, addSkill, current, select, added, updateModel };
+  return { ...overview, removed, removeSkill, addSkill, current, select, added, updateModel };
 }
 
 /** Visible navigation also works when names wrap on small screens. */
@@ -167,17 +194,14 @@ function useWorkspace(apiKey: string) {
   return { list, fresh, previous, current, save, create };
 }
 /** An editor sits beside the mounted tester, preserving its draft and test contact through edits. */
-function Detail({
-  list,
-  apiKey,
-  fresh,
-  deleted,
-}: {
+interface DetailProps {
   /** Remove the row and restore focus. */ deleted: (row: Assistant, latest?: Assistant[]) => void;
   /** Active list. */ list: ReturnType<typeof useList>;
   /** Project credential. */ apiKey: string;
   /** Recently created ID. */ fresh: string;
-}) {
+}
+/** Mount the editor and the persistent private conversation for this assistant. */
+function Detail({ list, apiKey, fresh, deleted }: DetailProps) {
   const row = list.current!;
   const [editing, setEditing] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -211,7 +235,9 @@ function Detail({
         />
       )}
       <div hidden={editing}>
-        <AssistantTools list={list} apiKey={apiKey} fresh={fresh} />
+        <ProgramTabs apiKey={apiKey} id={row.id} readOnly={list.readOnly}>
+          <AssistantTools list={list} apiKey={apiKey} fresh={fresh} />
+        </ProgramTabs>
       </div>
     </div>
   );
@@ -234,6 +260,7 @@ function AssistantTools({
       ) : (
         <>
           <AssistantTester id={row.id} apiKey={apiKey} focus={fresh === row.id} />
+          <AssistantWhatsApp id={row.id} apiKey={apiKey} />
           <ModelSettings
             apiKey={apiKey}
             id={row.id}
@@ -242,11 +269,14 @@ function AssistantTools({
             refresh={list.retry}
             onSave={list.updateModel}
           />
-          <AssistantWhatsApp id={row.id} apiKey={apiKey} />
         </>
       )}
-      <Configuration row={row} skills={list.skills} model={list.catalog.defaultModel} />
-      <Identifier id={row.id} />
+      <section className="grid gap-3 border-t border-border pt-4">
+        <h4 className="font-semibold">Configuration</h4>
+        <ProfileSummary row={row} profiles={list.profiles} />
+        <Configuration row={row} skills={list.skills} model={list.catalog.defaultModel} />
+        <Identifier id={row.id} />
+      </section>
     </div>
   );
 }
@@ -272,52 +302,77 @@ function Configuration({
         <dt>Plugins</dt>
         <dd>{(row.plugins ?? ['public-web']).includes('public-web') ? 'Public web browsing' : 'None enabled'}</dd>
         <dt>Connections</dt>
-        <dd>{row.connections?.includes('googlecalendar') ? 'Google Calendar via Composio' : 'None enabled'}</dd>
+        <dd>{row.connections?.map((slug) => CONNECTION_NAMES[slug] ?? slug).join(', ') || 'None enabled'}</dd>
       </dl>
     </details>
   );
 }
+/** Restore focus only after the refreshed list has committed and the old dialog has unmounted. */
+function useDeleteFocus(removed: ReturnType<typeof useList>['removed']) {
+  const container = useRef<HTMLElement>(null);
+  const [last, announce] = useState<Assistant | null>(null);
+  useEffect(() => {
+    if (last) container.current?.querySelector<HTMLElement>('nav [aria-current="true"], input[name="name"]')?.focus();
+  }, [last]);
+  const deleted = (row: Assistant, latest?: Assistant[]) => {
+    removed(row, latest);
+    announce(row);
+  };
+  return { container, announcement: last ? last.name + ' deleted.' : '', deleted };
+}
 /** The active project owns all mounted assistant controls. */
 export default function AssistantsTab({ apiKey }: { /** Active project credential. */ apiKey: string }) {
   const { list, fresh, previous, current, save, create } = useWorkspace(apiKey);
-  const container = useRef<HTMLElement>(null);
-  const [announcement, setAnnouncement] = useState('');
-  const deleted = (row: Assistant, latest?: Assistant[]) => {
-    list.removed(row, latest);
-    setAnnouncement(row.name + ' deleted.');
-    requestAnimationFrame(() =>
-      container.current?.querySelector<HTMLElement>('nav [aria-current="true"], input[name="name"]')?.focus(),
-    );
-  };
+  const { container, announcement, deleted } = useDeleteFocus(list.removed);
   return (
-    <section ref={container} aria-label="Assistants" className="h-full min-w-0 overflow-y-auto">
-      <div className="mx-auto grid max-w-6xl gap-6 px-4 pt-6 pb-12 sm:px-8 lg:pt-9">
-        <h2 className="text-2xl font-semibold tracking-tight">Assistants</h2>
-        <span className="sr-only" aria-live="polite">
-          {announcement}
-        </span>
-        {list.error && <LoadError error={list.error} retry={list.retry} />}
-        {list.items === null ? (
-          !list.error && <p role="status">Loading assistants…</p>
-        ) : (
-          <div className={list.items.length ? 'grid min-w-0 gap-5 md:grid-cols-[224px_minmax(0,1fr)]' : 'min-w-0'}>
-            {list.items.length > 0 && <AssistantList list={list} create={create} />}
-            {current ? (
-              <Detail deleted={deleted} key={current.id} list={list} apiKey={apiKey} fresh={fresh} />
-            ) : list.readOnly ? (
-              <p>No assistants yet.</p>
-            ) : (
-              <AssistantEditor
-                apiKey={apiKey}
-                list={list}
-                first={!list.items.length}
-                saved={save}
-                cancel={() => list.select(previous || null)}
-              />
-            )}
-          </div>
-        )}
-      </div>
-    </section>
+    <DraftCache scope={apiKey}>
+      <section ref={container} aria-label="Assistants" className="h-full min-w-0 overflow-y-auto">
+        <div className="mx-auto grid max-w-6xl gap-6 px-4 pt-6 pb-12 sm:px-8 lg:pt-9">
+          <h2 className="text-2xl font-semibold tracking-tight">Assistants</h2>
+          <span className="sr-only" aria-live="polite">
+            {announcement}
+          </span>
+          {list.error && <LoadError error={list.error} retry={list.retry} />}
+          {list.items === null ? (
+            !list.error && <p role="status">Loading assistants…</p>
+          ) : (
+            <div className={list.items.length ? 'grid min-w-0 gap-5 md:grid-cols-[224px_minmax(0,1fr)]' : 'min-w-0'}>
+              {list.items.length > 0 && <AssistantList list={list} create={create} />}
+              {current ? (
+                <Detail deleted={deleted} key={current.id} list={list} apiKey={apiKey} fresh={fresh} />
+              ) : list.readOnly ? (
+                <p>No assistants yet.</p>
+              ) : (
+                <AssistantEditor
+                  apiKey={apiKey}
+                  list={list}
+                  first={!list.items.length}
+                  saved={save}
+                  cancel={() => list.select(previous || null)}
+                />
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+    </DraftCache>
+  );
+}
+
+/** Show the saved device preset even in a read-only workspace. */
+function ProfileSummary({
+  row,
+  profiles,
+}: {
+  /** Assistant definition being inspected. */ row: Assistant;
+  /** Device presets available to the current project. */ profiles: BrowserProfile[];
+}) {
+  return (
+    <p className="text-sm">
+      Default browser profile ·{' '}
+      {row.browserProfileId
+        ? profiles.find((p) => p.id === row.browserProfileId)?.name || 'Previously selected profile unavailable'
+        : 'Fresh browser'}
+    </p>
   );
 }

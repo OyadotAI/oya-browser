@@ -1,6 +1,8 @@
 /** Reusable project instructions and optional tools for a single assistant. */
 'use client';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { SkillRow } from './assistant-skill-row';
+import { Connections } from './assistant-connections';
 import { api, errorMessage } from '@/lib/api-client';
 
 /** Private project library entry. */
@@ -11,6 +13,7 @@ export interface Skill {
 }
 /** Saved settings of a managed assistant. */
 export interface Definition {
+  /** Source of device settings for fresh assistant browsers. */ browserProfileId?: string | null;
   /** Assistant identity. */ id: string;
   /** Display name. */ name: string;
   /** Base instructions. */ instructions: string;
@@ -54,6 +57,7 @@ function NewSkill({ apiKey, added, close }: NewSkillProps) {
         Skill name
         <input
           className="field h-11 px-3"
+          data-new-skill
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={keepSkillDraft}
@@ -80,39 +84,59 @@ function NewSkill({ apiKey, added, close }: NewSkillProps) {
     </fieldset>
   );
 }
-/** Project skills can be assigned to several assistants without copying their instructions. */
-export function SkillsField({
-  apiKey,
-  skills,
-  selected,
-  added,
-}: {
+/** Shared skill state and project-level library mutations for one assistant draft. */
+interface SkillProps {
+  /** All saved definitions for confirmation counts. */ assistants: Definition[];
+  /** Remove the deleted record and assignments. */ removed: (id: string) => void;
   /** Active project. */ apiKey: string;
   /** Available project library. */ skills: Skill[];
   /** Initially attached IDs. */ selected: string[];
   /** Update the shared library in place. */ added: (skill: Skill) => void;
-}) {
+}
+/** Keep an unsaved selection and recover focus when its row disappears. */
+function useSkillDraft({ skills, removed, selected }: SkillProps) {
+  const group = useRef<HTMLFieldSetElement>(null);
+  const [notice, announce] = useState('');
   const [open, setOpen] = useState(false);
   const [ids, setIds] = useState(selected);
   const toggle = (id: string, on: boolean) => setIds((prev) => (on ? [...prev, id] : prev.filter((i) => i !== id)));
+  /** Remove only the deleted row from the draft and announce the confirmed result. */
+  function afterDelete(skill: Skill) {
+    const index = skills.findIndex((s) => s.id === skill.id);
+    removed(skill.id);
+    toggle(skill.id, false);
+    announce(skill.name + ' deleted.');
+    requestAnimationFrame(() => {
+      const boxes = group.current?.querySelectorAll<HTMLInputElement>('input[name=skillIds]');
+      (boxes?.[index] ?? boxes?.[index - 1] ?? group.current?.querySelector<HTMLElement>('[data-new-skill]'))?.focus();
+    });
+  }
+  return { ids, group, notice, open, setOpen, toggle, afterDelete };
+}
+/** Project skills can be assigned to several assistants without copying their instructions. */
+export function SkillsField(props: SkillProps) {
+  const { apiKey, skills, added, assistants } = props;
+  const { ids, group, notice, open, setOpen, toggle, afterDelete } = useSkillDraft(props);
   return (
-    <fieldset className="grid gap-2">
+    <fieldset ref={group} className="grid gap-2">
       <legend className="mb-1 font-medium">Skills</legend>
       {skills.length === 0 && (
         <p className="text-sm text-text-muted">Create a project skill to reuse instructions across assistants.</p>
       )}
       {skills.map((s) => (
-        <label key={s.id} className="flex min-h-11 items-center gap-3">
-          <input
-            type="checkbox"
-            name="skillIds"
-            value={s.id}
-            checked={ids.includes(s.id)}
-            onChange={(e) => toggle(s.id, e.target.checked)}
-          />
-          <span>{s.name}</span>
-        </label>
+        <SkillRow
+          key={s.id}
+          skill={s}
+          apiKey={apiKey}
+          checked={ids.includes(s.id)}
+          users={assistants.filter((a) => a.skillIds?.includes(s.id)).map((a) => a.name)}
+          toggle={(on) => toggle(s.id, on)}
+          removed={() => afterDelete(s)}
+        />
       ))}
+      <span role="status" className="sr-only">
+        {notice}
+      </span>
       {open ? (
         <NewSkill
           apiKey={apiKey}
@@ -124,7 +148,12 @@ export function SkillsField({
           close={() => setOpen(false)}
         />
       ) : (
-        <button type="button" className="btn-ghost h-11 justify-self-start" onClick={() => setOpen(true)}>
+        <button
+          data-new-skill
+          type="button"
+          className="btn-ghost h-11 justify-self-start"
+          onClick={() => setOpen(true)}
+        >
           New skill
         </button>
       )}
@@ -133,9 +162,11 @@ export function SkillsField({
 }
 /** Read-only integrations are opt-in per assistant and accounts belong to individual contacts. */
 export function CapabilityFields({
+  apiKey,
   row,
   configured,
 }: {
+  /** Project credential for app discovery. */ apiKey: string;
   /** Current definition, or defaults on creation. */ row?: Definition;
   /** Operator has configured Composio and a public return address. */ configured: boolean;
 }) {
@@ -154,23 +185,7 @@ export function CapabilityFields({
         </label>
         <p className="text-sm text-text-muted">Read public links and search for current information.</p>
       </fieldset>
-      <fieldset>
-        <legend className="font-medium">Connections</legend>
-        <label className="flex min-h-11 items-center gap-3">
-          <input
-            type="checkbox"
-            name="connections"
-            value="googlecalendar"
-            defaultChecked={row?.connections?.includes('googlecalendar')}
-          />
-          Google Calendar via Composio
-        </label>
-        <p className="text-sm text-text-muted">
-          {configured
-            ? 'Each WhatsApp contact connects their own calendar to ask about their next event.'
-            : 'Requires a Composio API key, a Google Calendar auth configuration, and a public HTTPS URL on this server.'}
-        </p>
-      </fieldset>
+      <Connections apiKey={apiKey} selected={row?.connections ?? []} configured={configured} />
     </>
   );
 }

@@ -7,12 +7,16 @@ import { authMiddleware } from '../auth/service.ts';
 import { control } from '../control/service.ts';
 import { calendarConfig } from './calendar/provider.ts';
 import { calendarConsent } from './calendar/routes.ts';
-import { listSkills, createSkill } from './skills.ts';
+import { listSkills, createSkill, deleteSkill } from './skills.ts';
 import { enabled } from './constants.ts';
 import { connect, disconnect, status } from './whatsapp/index.ts';
 import { receive, rotate } from './webhook.ts';
 import { choices, validatePin } from './choices.ts';
 import { create, list, change, remove, owned, changeModel } from './records.ts';
+import { admittedCatalog } from './catalog-admission.ts';
+import { actionableCatalog, catalog } from './catalog.ts';
+import { profiles, profileSettings } from './profiles.ts';
+import { eventCatalog, readProgram, saveProgram, previewProgram } from './program/index.ts';
 import { submit, message, forgetContact } from './inbox.ts';
 export { startAssistants, stopAssistants } from './worker.ts';
 
@@ -33,19 +37,45 @@ assistants.get('/assistants', authMiddleware, async (req, res) => {
   const modelChoices = choices(getKey(req), settings, req.principal.role === 'administrator');
   const [assistants, skills] = await Promise.all([list(id), listSkills(id)]);
   const readOnly = req.principal.role === 'viewer';
-  res.json({ assistants, skills, modelChoices, calendarConfigured: !!calendarConfig(), readOnly });
+  const browserProfiles = await profiles(getKey(req));
+  const catalogSettings = { browserProfiles, modelChoices, calendarConfigured: !!calendarConfig(), readOnly };
+  res.json({ assistants, skills, ...catalogSettings });
 });
+/** Search the native catalog independently of the assistant's executable permissions. */
+assistants.get('/assistants/connections/catalog', authMiddleware, async (req, res) => {
+  const { id } = await projectModel(req, true);
+  if (req.query.available === 'true') return res.json(actionableCatalog(req.query));
+  res.json(await admittedCatalog(id, () => catalog(req.query)));
+});
+/** Inspect the program for one assistant in the project. */
+assistants.get('/assistants/:id/program', authMiddleware, async (req, res) =>
+  res.json({ ...(await readProgram((await projectModel(req, true)).id, req.params.id)), eventCatalog }),
+);
+/** Save a checked revision without rewriting model or channel settings. */
+assistants.put('/assistants/:id/program', authMiddleware, async (req, res) =>
+  res.json({ ...(await saveProgram(await project(req), req.params.id, req.body)), eventCatalog }),
+);
+/** Run a sample draft in isolation without changing the assistant or its conversations. */
+assistants.post('/assistants/:id/program/test', authMiddleware, async (req, res) =>
+  res.json(await previewProgram(await project(req), req.params.id, req.body)),
+);
 /** Add reusable private instructions without changing any assistant's assignments. */
 assistants.post('/assistants/skills', authMiddleware, async (req, res) =>
   res.status(Status.CREATED).json(await createSkill(await project(req), req.body)),
 );
+/** Delete one project skill and its assistant assignments atomically. */
+assistants.delete('/assistants/skills/:id', authMiddleware, async (req, res) => {
+  await deleteSkill(await project(req), req.params.id);
+  res.sendStatus(Status.NO_CONTENT);
+});
+
 assistants.post('/assistants', authMiddleware, async (req, res) => {
   const { id, settings } = await projectModel(req);
-  res.status(Status.CREATED).json(await create(id, validated(req, settings)));
+  res.status(Status.CREATED).json(await create(id, await validated(req, settings)));
 });
 assistants.put('/assistants/:id', authMiddleware, async (req, res) => {
   const { id, settings } = await projectModel(req);
-  res.json(await change(id, req.params.id, validated(req, settings)));
+  res.json(await change(id, req.params.id, await validated(req, settings)));
 });
 /** Persist the model override without replacing instructions or any channel binding. */
 assistants.patch('/assistants/:id/model', authMiddleware, async (req, res) => {
@@ -54,8 +84,9 @@ assistants.patch('/assistants/:id/model', authMiddleware, async (req, res) => {
   res.json(await changeModel(id, req.params.id, validatePin(getKey(req), req.body.model, settings)));
 });
 /** Existing SDK callers may omit the pin and continue to edit instructions alone. */
-function validated(req, settings) {
+async function validated(req, settings) {
   const body = req.body || {};
+  if (Object.hasOwn(body, 'browserProfileId')) await profileSettings(getKey(req), body.browserProfileId);
   return Object.hasOwn(body, 'model') ? { ...body, model: validatePin(getKey(req), body.model, settings) } : body;
 }
 assistants.delete('/assistants/:id', authMiddleware, async (req, res) => {
