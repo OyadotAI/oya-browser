@@ -69,6 +69,6 @@ Data and auth in Supabase: make sure the repository can recreate the schema (mig
 
 ### WhatsApp reply policy rollout
 
-Install sender checks on every server that owns a WhatsApp socket before exposing the reply policy API or dashboard. The enforcement build must mark new device generations and first registrations private so new links stay private while the dashboard rolls out. For the first deployment, roll out the enforcement commit with the server-only workflow and wait for the old ReplicaSet to reach zero running pods. Then release the controls. Subsequent rollouts between policy-aware versions use the normal rolling update.
+Install sender checks on every server that owns a WhatsApp socket before exposing the reply policy API or dashboard. The enforcement build must mark new device generations and first registrations private so new links stay private while the dashboard rolls out. For the first deployment, roll out the enforcement commit through the tagged production release workflow and wait for the old ReplicaSet to reach zero running pods. Then release the controls. Subsequent rollouts between policy-aware versions use the normal rolling update.
 
 To roll back to a version that predates sender checks, first disable assistant processing with `OYA_ASSISTANTS_ENABLED=false` on all servers and wait for that rollout to finish. Keep it disabled until every worker again enforces saved policies.
