@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+## [1.0.303](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.303) · 2026-12-01
+
 - Netflix, Disney+ and other protected video play in the desktop app. It now ships with Widevine, and release builds are signed for it. Netflix streams up to 720p outside Chrome, Edge and Safari.
 - A video's full-screen button fills the whole window on desktop, without the tab strip and toolbar.
 - The desktop app identifies itself as Google Chrome again, as before October, so sites that check the browser brand (Webex joins, for one) no longer send it to their desktop app.
