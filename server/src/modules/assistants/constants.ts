@@ -30,6 +30,8 @@ export const LINK_BYTES = 18;
 export const LINK_MS = 600_000;
 /** Renew socket ownership before another replica can take over. */
 export const WA_LEASE_MS = 60_000;
+/** Bound the WhatsApp Web version lookup so a slow answer cannot stall a device opening. */
+export const WA_VERSION_TIMEOUT_MS = 5_000;
 /** Expire pairing attempts when the builder leaves without scanning. */
 export const WA_PAIR_MS = 180_000;
 /** Rolling admission window for new messages. */

@@ -8,7 +8,7 @@ const { create } = await import('../../../../../src/modules/assistants/records.t
 const { connect, acquire, disconnect } = await import('../../../../../src/modules/assistants/whatsapp/store.ts');
 const { authentication } = await import('../../../../../src/modules/assistants/whatsapp/auth.ts');
 const { savePolicy } = await import('../../../../../src/modules/assistants/whatsapp/policy.ts');
-const { incoming } = await import('../../../../../src/modules/assistants/whatsapp/socket.ts');
+const { incoming, waVersion } = await import('../../../../../src/modules/assistants/whatsapp/socket.ts');
 const { flush } = await import('../../../../../src/modules/assistants/whatsapp/outbox.ts');
 const { processThread } = await import('../../../../../src/modules/assistants/worker.ts');
 const svc = control();
@@ -17,6 +17,17 @@ const { id } = await create(p, { name: 'Muse', instructions: 'Be brief' });
 await savePolicy(p, id, { mode: 'all', numbers: [] });
 await connect(p, id);
 const device = await acquire(await svc.store.get('assistant_device', id), 'first-owner');
+it('opens with the WhatsApp Web version WhatsApp currently serves', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('self.x={"client_revision":1056643362}'));
+  assert.deepEqual(await waVersion(), [2, 3000, 1056643362]);
+});
+it('falls back to the bundled version when WhatsApp Web cannot be reached', async (t) => {
+  const { DEFAULT_CONNECTION_CONFIG } = await import('baileys');
+  t.mock.method(globalThis, 'fetch', async () => {
+    throw new Error('offline');
+  });
+  assert.deepEqual(await waVersion(), DEFAULT_CONNECTION_CONFIG.version);
+});
 it('restores binary auth keys and permits one owner at a time', async () => {
   const auth = await authentication(device);
   const bytes = Buffer.from('synthetic session');

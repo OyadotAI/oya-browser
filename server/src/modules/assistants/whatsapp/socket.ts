@@ -1,9 +1,10 @@
 /** One browserless WhatsApp Web connection for incoming direct conversations. */
-import makeWASocket, { DisconnectReason, Browsers, normalizeMessageContent } from 'baileys';
+import makeWASocket, { DisconnectReason, Browsers, normalizeMessageContent, fetchLatestWaWebVersion } from 'baileys';
 import { senderPhone } from './policy.ts';
 import { authentication } from './auth.ts';
 import { update, qrState, register, revoke } from './store.ts';
 import { MS_PER_SECOND } from '../../../platform/constants.ts';
+import { WA_VERSION_TIMEOUT_MS } from '../constants.ts';
 import { calendarIntent } from '../calendar/store.ts';
 import { submit } from '../inbox.ts';
 import { wakeDevice } from './index.ts';
@@ -54,7 +55,7 @@ function closed(d, revoked) {
 /** Authentication state stays in the Oya database; disable history sync and presence announcements. */
 export async function open(d, onClose) {
   const auth = await authentication(d);
-  const socket = makeWASocket(config(auth.state));
+  const socket = makeWASocket(config(auth.state, await waVersion()));
   const state = { ready: false };
   wire(d, socket, auth, onClose, state);
   return channel(d, socket, state);
@@ -67,9 +68,21 @@ function channel(d, socket, state) {
     flush: () => (state.ready ? flush(d, socket) : Promise.resolve()),
   };
 }
+/**
+ * WhatsApp refuses a client version it has retired (405 before any QR), and the version bundled in
+ * Baileys goes stale between its releases, so ask WhatsApp Web for the current one. The lookup
+ * never throws: on failure it answers with the bundled version.
+ */
+// ponytail: one lookup per socket open, up to the timeout each, and scan() opens devices serially;
+// with many devices reconnecting while WhatsApp Web is slow, memoize the version per process (~1h TTL).
+export async function waVersion() {
+  const { version } = await fetchLatestWaWebVersion({ signal: AbortSignal.timeout(WA_VERSION_TIMEOUT_MS) });
+  return version;
+}
 /** Disable history ingestion and online presence. */
-const config = (state) => ({
+const config = (state, version) => ({
   auth: state,
+  version,
   browser: Browsers.ubuntu('Chrome'),
   markOnlineOnConnect: false,
   syncFullHistory: false,
