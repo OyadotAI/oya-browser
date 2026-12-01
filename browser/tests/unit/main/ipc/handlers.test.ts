@@ -7,15 +7,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ModelSettings } from '../../../../src/main/connection/model-settings.ts';
 import { shellHandlers } from '../../../../src/main/ipc/index.ts';
 import { mainCtx } from '../../support/main-ctx.cjs';
+import { incognitoSession } from '../../support/incognito.ts';
 
 describe('IPC handlers', () => {
   let ctx: any, call: any;
   beforeEach(() => {
-    ctx = mainCtx();
+    ctx = mainCtx({ modelSettings: ModelSettings });
     const handlers: any = shellHandlers(ctx);
-    call = (channel, ...args) => handlers[channel]({}, ...args);
+    call = (channel, ...args) => handlers[channel]({ sender: ctx.shell.window.webContents }, ...args);
   });
 
   it('reports browsing mode in the status, so a late renderer leaves the setup screen', async () => {
@@ -24,6 +26,29 @@ describe('IPC handlers', () => {
     assert.equal((await call('get-status')).browsing, true);
     ctx.shell.browsingMode = false;
     assert.equal((await call('get-status')).browsing, false);
+  });
+
+  it('download-action opens or reveals a download by id, says a missing file is gone, and refuses anything else', async () => {
+    const done: string[] = [];
+    ctx.downloads = {
+      open: (id) => (done.push(`open:${id}`), id === 'here'),
+      reveal: (id) => (done.push(`reveal:${id}`), id === 'here'),
+      forget: (id) => done.push(`forget:${id}`),
+    };
+    await call('download-action', 'here', 'open');
+    await call('download-action', 'here', 'reveal');
+    assert.deepEqual(done, ['open:here', 'reveal:here']);
+    await assert.rejects(async () => call('download-action', 'gone', 'open'), /moved or deleted/);
+    await assert.rejects(async () => call('download-action', 'here', 'remove'), /Unknown download action/);
+    await assert.rejects(async () => call('download-action', 'here', 'constructor'), /Unknown download action/);
+    assert.ok(!done.some((d) => d.startsWith('forget')), 'the chip never takes a download off the list');
+  });
+
+  it('go-to-share-call asks the indicator and ignores renderer arguments', async () => {
+    const asked = [];
+    ctx.shareIndicator = { goToCall: (...args) => asked.push(args) };
+    await call('go-to-share-call', 99, { tabId: 3 });
+    assert.deepEqual(asked, [[]]);
   });
 
   it('opens only the console of a ws or wss server, never another scheme', async () => {
@@ -53,6 +78,53 @@ describe('IPC handlers', () => {
     assert.ok(left);
   });
 
+  it('logging out closes every incognito window before the normal windows leave browsing', async () => {
+    const order: string[] = [];
+    ctx.windows = {
+      closeIncognito: () => order.push('incognito'),
+      each: (run) => run({ tabs: { leaveBrowsingMode: () => order.push('leave') } }),
+    };
+    await call('sign-out');
+    assert.deepEqual(order, ['incognito', 'leave']);
+  });
+
+  it('logging out aborts in-flight chat runs and clears chatAbort', async () => {
+    const tabRun = new AbortController();
+    const fallback = new AbortController();
+    ctx.tabs = { leaveBrowsingMode: () => {} };
+    ctx.chatRuns = new Map([[1, tabRun]]);
+    ctx.chatAbort = fallback;
+    await call('sign-out');
+    assert.equal(tabRun.signal.aborted, true);
+    assert.equal(fallback.signal.aborted, true);
+    assert.equal(ctx.chatRuns.size, 0);
+    assert.equal(ctx.chatAbort, null);
+  });
+
+  it('a new tab or a step back in an incognito window never becomes a recording step', async () => {
+    const recorded: string[] = [];
+    ctx.recorder.recordNavigation = (url) => recorded.push(url);
+    ctx.recorder.recordHistory = async (action) => void recorded.push(action);
+    const page = { session: await incognitoSession(), navigationHistory: { canGoBack: () => true }, goBack() {} };
+    ctx.tabs = {
+      privateSession: page.session,
+      createTab: () => 1,
+      activeTabId: 1,
+      getActiveView: () => ({ webContents: page }),
+    };
+    const handlers: any = shellHandlers(ctx);
+    await handlers['new-tab']({}, 'https://private.test/');
+    await handlers['go-back']({});
+    assert.deepEqual(recorded, []);
+  });
+
+  it('opens an incognito window when the shell asks', async () => {
+    let opened = 0;
+    ctx.windows = { newIncognitoWindow: async () => void opened++ };
+    await call('new-incognito-window');
+    assert.equal(opened, 1);
+  });
+
   it('asks the server who this browser is signed in as, with its key, and remembers the answer', async () => {
     ctx.config.values = { serverUrl: 'wss://s.test/ws', apiKey: 'k' };
     const account = { email: 'ada@example.com', name: 'Ada', plan: 'pro', project: { id: 'prj_1', name: 'Lab' } };
@@ -72,6 +144,18 @@ describe('IPC handlers', () => {
     ctx.socket.ready = false;
     assert.deepEqual(await call('get-account'), known, 'offline');
     assert.equal(fetch.mock.callCount(), 1);
+    fetch.mock.restore();
+  });
+
+  it('drops an answer that arrives after the browser moved to another key', async () => {
+    ctx.config.values = { serverUrl: 'wss://s.test/ws', apiKey: 'k', account: null };
+    const late = { email: 'ada@example.com', project: { id: 'prj_1', name: 'Lab' } };
+    const fetch = mock.method(globalThis, 'fetch', async () => {
+      ctx.config.values.apiKey = 'k2';
+      return { ok: true, json: async () => late };
+    });
+    assert.equal(await call('get-account'), null);
+    assert.equal(ctx.config.values.account, null, "the previous key's account is not saved under the new one");
     fetch.mock.restore();
   });
 
@@ -112,6 +196,35 @@ describe('IPC handlers', () => {
     ]) {
       await assert.rejects(async () => call(channel, 'x'), /Switch to Human Mode/, channel);
     }
+  });
+
+  it("hands find's typing, steps and close to the window's find bar, which checks them", async () => {
+    const search = mock.method(ctx.findBar, 'search');
+    const step = mock.method(ctx.findBar, 'step');
+    const dismiss = mock.method(ctx.findBar, 'dismiss');
+    await call('find-in-page', 'cat');
+    await call('find-step', true);
+    await call('find-step', 'yes');
+    await call('close-find');
+    assert.deepEqual(search.mock.calls[0].arguments, ['cat']);
+    assert.deepEqual(
+      step.mock.calls.map((c) => c.arguments),
+      [[true], [false]],
+    );
+    assert.equal(dismiss.mock.callCount(), 1);
+  });
+
+  it('reset-zoom resets the shown page through the guarded helper', async () => {
+    const page = { webContents: { level: 1, isDestroyed: () => false } } as any;
+    page.webContents.getZoomLevel = () => page.webContents.level;
+    page.webContents.setZoomLevel = (level) => (page.webContents.level = level);
+    ctx.tabs = { activeTabId: 4, getActiveView: () => page, find: () => ({ id: 4, view: page }) };
+    ctx.agentTab.humanMay = () => false;
+    await call('reset-zoom');
+    assert.equal(page.webContents.level, 1, 'refused while an agent holds the tab');
+    ctx.agentTab.humanMay = () => true;
+    await call('reset-zoom');
+    assert.equal(page.webContents.level, 0);
   });
 
   it('enters browsing mode on the first navigation', async () => {
@@ -225,6 +338,11 @@ describe('IPC handlers', () => {
     assert.deepEqual(ctx.config.values.ui, { theme: 'dark' });
   });
 
+  it('repaints the window in the theme the person chose, so its caption buttons follow it', () => {
+    call('save-ui-preferences', { theme: 'dark' });
+    assert.equal(ctx.shell.repaints, 1);
+  });
+
   it('saves the default page format chosen in settings, TOON until one is', () => {
     assert.equal(call('get-ui-preferences').pageFormat, 'toon');
     assert.deepEqual(call('get-ui-preferences').pageFormats, ['markdown', 'toon', 'jsonl']);
@@ -301,12 +419,13 @@ describe('IPC handlers', () => {
     fetch.mock.restore();
   });
 
-  it('explains a chat the server hung up on mid-run, as a restart does, instead of saying "terminated"', async () => {
+  it('explains a chat cut mid-run whose run the server no longer has, instead of saying "terminated"', async () => {
     ctx.config.values = { serverUrl: 'ws://s.test/ws', apiKey: 'k' };
-    const fetch = mock.method(globalThis, 'fetch', async () => {
-      throw new TypeError('terminated');
+    const fetch = mock.method(globalThis, 'fetch', async (url: string) => {
+      if (url.endsWith('/chat')) throw new TypeError('terminated');
+      return new Response(JSON.stringify({ error: 'No chat run to resume' }), { status: 404 });
     });
-    assert.match((await call('send-chat', [{ role: 'user' }])).error, /dropped mid-run, likely a server restart/);
+    assert.match((await call('send-chat', [{ role: 'user' }])).error, /dropped and the run could not be resumed/);
     fetch.mock.restore();
   });
 
@@ -397,6 +516,10 @@ describe('IPC handlers', () => {
       status.catalog.map((p) => p.id),
       ['anthropic', 'openai', 'gemini'],
     );
+    assert.deepEqual(await call('model-status', true), {
+      signedIn: true,
+      error: 'This server needs an update to support model setup.',
+    });
     fetch.mock.restore();
     const fromHost = fakeServer({ ...SERVER, llm_provider: '' });
     assert.equal((await call('model-status')).provider, 'openai');
@@ -517,7 +640,7 @@ describe('IPC handlers', () => {
 describe('workspace channel', () => {
   let ctx: any, call: any;
   beforeEach(() => {
-    ctx = mainCtx();
+    ctx = mainCtx({ modelSettings: ModelSettings });
     const handlers: any = shellHandlers(ctx);
     call = (...args) => handlers.workspace({}, ...args);
     ctx.channel = (name, ...args) => handlers[name]({}, ...args);

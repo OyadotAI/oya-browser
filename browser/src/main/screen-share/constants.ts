@@ -5,12 +5,19 @@ export const PICKER = {
   THUMBNAIL: { width: 280, height: 158 },
   LOAD_TIMEOUT_MS: 10000,
   PREVIEW_TIMEOUT_MS: 3000,
+  PREVIEW_RETRY_MS: 50,
+  PREVIEW_WIDTH: 1280,
+  PREVIEW_HEIGHT: 800,
   SOURCES_TIMEOUT_MS: 10000,
   OWNER_CHECK_MS: 200,
   TAB_LIMIT: 80,
-  BACKGROUND: '#10120f',
+  BACKGROUND: '#1a1a1a',
   DESKTOP_ERROR:
-    'Window and screen previews are unavailable. Check Oya’s Screen Recording permission in System Settings.',
+    'Windows and screens couldn’t be listed. Cancel and try sharing again. Available Oya tabs are listed separately.',
+  DESKTOP_EMPTY: 'No windows or screens are available. Available Oya tabs are listed separately.',
+  PERMISSION_ERROR: 'Screen recording access is blocked by macOS. Allow Oya Browser in System Settings and try again.',
+  RESTRICTED_ERROR: 'Your Mac restricts screen recording. This setting may be managed by your organization.',
+  SETTINGS_URL: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
 } as const;
 
 /** Browser-owned fixed-size sheet, styled consistently with native Oya dialogs. */
@@ -37,3 +44,5 @@ export const DESKTOP_SOURCES = {
   types: ['window', 'screen'] as ('window' | 'screen')[],
   thumbnailSize: PICKER.THUMBNAIL,
 };
+/** How often a live tab share is checked for having ended; the badge clears at most this late. */
+export const SHARE_POLL_MS = 1000;

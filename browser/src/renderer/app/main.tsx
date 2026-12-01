@@ -5,6 +5,7 @@
  * page-wide rules load first; every other stylesheet comes in with its view.
  */
 import { createRoot } from 'react-dom/client';
+import { startShellReporting } from './sentry.ts';
 import '../core/tokens.css';
 import './shell.css';
 import { ShellRoot } from './shell-root.tsx';
@@ -18,6 +19,7 @@ declare global {
   }
 }
 
+startShellReporting();
 const vms = new ShellViewModels({
   bridge: window.oyaBrowser,
   frames: { request: (callback) => requestAnimationFrame(callback), cancel: (handle) => cancelAnimationFrame(handle) },

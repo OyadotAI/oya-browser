@@ -4,6 +4,7 @@
  * in the files beside it.
  */
 
+import { randomUUID } from 'node:crypto';
 import * as keyConfig from '../config/service.ts';
 import { resolveFresh } from '../config/chatgpt.ts';
 import { agentKeyUnclaimed } from '../auth/service.ts';
@@ -17,7 +18,8 @@ import { startRun, lastRun, markMessage } from './recorder.ts';
 import { forgetPage } from './changes.ts';
 import { AGENT_VERIFY } from './constants.ts';
 import { systemPrompt, FOLLOW_UP_NOTE, todayLine } from './prompt.ts';
-import { agentLoop } from './loop.ts';
+import { agentLoop, type AgentResult } from './loop.ts';
+import { fenced, startFindings, statusOf, type KeptRun, type Started } from './findings.ts';
 import { requireLlmAllowed } from './llm-policy.ts';
 import { container } from '../../app/container.ts';
 
@@ -26,7 +28,8 @@ export { selectOptionIn, UPLOAD_FILE_JS, uploadFileIn } from './page-scripts.ts'
 export { lastRun, hasReplayableSteps } from './recorder.ts';
 export { elementIndex, analysisText, elementList, pageGuide } from './element-index.ts';
 export { PAGE_FORMAT } from './constants.ts';
-export { NEEDS_INPUT } from './loop.ts';
+export { NEEDS_INPUT, billUsage } from './loop.ts';
+export { resumableRuns, runKey, type HeldRun } from './resumable-runs.ts';
 export { requireLlmAllowed, allowedLlm } from './llm-policy.ts';
 export { executeTool } from './executor.ts';
 export { LIBRARY_TOOL_NAMES } from './library-tools.ts';
@@ -46,14 +49,20 @@ function enforceBudget(apiKey, own) {
   throw new HttpError(
     Status.TOO_MANY_REQUESTS,
     `Chat token quota reached for this hour (${budget.current}/${budget.quota})`,
+    { code: 'llm_quota' },
   );
 }
 
-/** What a key with no model is told: what to configure and the three ways to do it. */
+/**
+ * What a key with no model is told. The in-code option comes first: a developer
+ * running a first script is in their code, not in a settings page, and sending
+ * them to `oya init` is what made the README's first run feel broken.
+ */
 const noLlm = () =>
   new HttpError(
     Status.UNPROCESSABLE,
-    "No LLM key configured for this project. Add yours in the desktop app's Ask panel or in Settings > AI model, run `oya init`, or POST /api/config.",
+    "No LLM key configured for this project. Pass one in code: new Oya({ model: { provider: 'anthropic', apiKey: '<your key>' } }). " +
+      "Or save one for the key in the desktop app's Ask panel, in Settings > AI model, or with `oya init`.",
     { code: 'llm_unconfigured' },
   );
 
@@ -77,13 +86,13 @@ export function requireLlm(apiKey) {
  * The model settings for a run. Settings belong to the calling API key; a key
  * that has set none falls back to the deployment-wide values.
  */
-async function llmFor(apiKey, browserId?: string) {
+async function llmFor(apiKey, browserId?: string, requestedModel?: string) {
   const { openaiKey, baseUrl, model, own, transport } = await resolveFresh(apiKey, browserId);
   enforceBudget(apiKey, own);
   if (!openaiKey) throw missingLlm(apiKey);
   const freshKey = () => resolveFresh(apiKey, browserId).then((fresh) => fresh.openaiKey);
   const llm = { openaiKey, baseUrl, model, hosted: !own, freshKey, transport };
-  return { llm, budget: () => stepAllowed(apiKey, own) };
+  return { llm, budget: () => stepAllowed(apiKey, own, requestedModel) };
 }
 
 /**
@@ -91,14 +100,17 @@ async function llmFor(apiKey, browserId?: string) {
  * and the person's plan, whose allowance a long run or runs side by side could
  * otherwise spend far past.
  */
-async function stepAllowed(apiKey, own) {
+async function stepAllowed(apiKey, own, requestedModel?: string) {
   enforceBudget(apiKey, own);
-  await container.billing.entitlements.admitAgent(apiKey);
+  await container.billing.entitlements.admitAgent(apiKey, requestedModel);
 }
 
-/** The run's model settings, once the project's model policy and the person's plan admit another agent run. */
-async function admitted(apiKey, browserId?: string) {
-  const settings = await llmFor(apiKey, browserId);
+/**
+ * The run's model settings, once the project's model policy and the person's plan admit another agent run.
+ * Exported for one-shot model calls (page translation) that need the same refusals as Ask.
+ */
+export async function admitModel(apiKey, browserId?: string, requestedModel?: string) {
+  const settings = await llmFor(apiKey, browserId, requestedModel);
   await requireLlmAllowed(apiKey, settings.llm.baseUrl);
   await settings.budget();
   return settings;
@@ -172,13 +184,64 @@ function systemFor(messages, values, scalars, files, secrets) {
  */
 export async function runChat(browserId, messages, options: any = {}) {
   const { apiKey, data = {}, secrets = {} } = options;
-  const { llm, budget } = await admitted(apiKey, browserId);
-  const { files, scalars, values } = taskValues(data, secrets);
-  await begin(browserId, messages, values, secrets);
-  const system = { role: 'system', content: systemFor(messages, values, scalars, files, secrets) };
-  const allMessages = [system, ...messages.map((m) => ({ ...m, content: redact(m.content, secrets) }))];
-  const run = { ...options, browserId, llm, budget, ...checkFor(options, messages, secrets), files, values, secrets };
-  return agentLoop(run, allMessages).catch(rejectedProvider);
+  const { llm, budget } = await admitModel(apiKey, browserId);
+  const task = taskValues(data, secrets);
+  await begin(browserId, messages, task.values, secrets);
+  const { memory, allMessages } = prepare(browserId, messages, options, task, secrets);
+  const run = { ...options, browserId, llm, budget, ...checkFor(options, messages, secrets), ...task, secrets };
+  const work = () => agentLoop({ ...run, ...keeping(memory) }, allMessages);
+  return settled(work, memory?.kept, options.signal).catch(rejectedProvider);
+}
+
+/** The run's start: what it keeps for the chat's next message, and the conversation it opens with. */
+function prepare(browserId, messages, options, { files, scalars, values }, secrets) {
+  const memory = remembering(browserId, messages, options);
+  const system = systemFor(messages, values, scalars, files, secrets);
+  return { memory, allMessages: withDigest(opening(system, messages, secrets), memory, secrets) };
+}
+
+/** What the model starts from: the system prompt, then the chat with its secrets redacted. */
+const opening = (system: string, messages, secrets) => [
+  { role: 'system', content: system },
+  ...messages.map((m) => ({ ...m, content: redact(m.content, secrets) })),
+];
+
+/** The loop's listener that keeps each result for the next message, when the run is remembered. */
+const keeping = (memory: Started | null) => (memory ? { onToolResult: memory.kept.keep.bind(memory.kept) } : {});
+
+/**
+ * Keeps what the run reads for the chat's next message, when the caller named the chat's lane (the desktop
+ * names one per tab). A lane this server names is new on every request, so nothing could ever read it back.
+ */
+const remembering = (browserId, messages, options): Started | null =>
+  (options.remember && startFindings(browserId, followUp(messages), !!Object.keys(options.secrets ?? {}).length)) ||
+  null;
+
+/**
+ * The conversation with what earlier runs read on the assistant's side, just before the newest message: page
+ * text never sits in the person's message or the system prompt. Not as a made-up tool call: a provider can
+ * refuse one it did not make (Gemini wants a thought signature on every function call). Redacted with this
+ * message's secrets too (one given only now was not redacted when read). New objects, so the chat itself (the
+ * recorded prompt, the check before done) never sees it.
+ */
+function withDigest(allMessages: any[], memory: Started | null, secrets) {
+  const at = allMessages.length - 1;
+  if (!memory?.digest || allMessages[at]?.role !== 'user') return allMessages;
+  const digest = redact(fenced(memory.digest, randomUUID()), secrets);
+  const before = allMessages[at - 1];
+  if (before?.role === 'assistant' && typeof before.content === 'string' && !before.tool_calls)
+    return allMessages.with(at - 1, { ...before, content: `${before.content}\n\n${digest}` });
+  return allMessages.toSpliced(at, 0, { role: 'assistant', content: digest });
+}
+
+/** Runs the loop and records how it ended for the next message: a Stop at once, since the run finishes its model call first. */
+function settled(work: () => Promise<AgentResult>, kept: KeptRun | undefined, signal?: AbortSignal) {
+  if (!kept) return work();
+  signal?.addEventListener('abort', () => kept.settle('stopped'), { once: true });
+  return work().then(
+    (result) => (kept.settle(statusOf(result)), result),
+    (error) => (kept.settle(statusOf(undefined, error)), Promise.reject(error)),
+  );
 }
 
 /** Provider answers that mean the key or model is wrong, not that the provider is down. */
@@ -189,7 +252,7 @@ const KEY_PROBLEMS: number[] = [Status.BAD_REQUEST, Status.UNAUTHORIZED, Status.
  * Ask's key card rather than becoming anonymous 500s. The provider's own words stay
  * in the log: the base URL is tenant-set, so echoing them would be a read primitive.
  */
-function rejectedProvider(err): never {
+export function rejectedProvider(err): never {
   if (err instanceof LlmError && err.status === Status.PAYMENT_REQUIRED) throw providerPaymentRequired();
   if (err instanceof LlmError && !KEY_PROBLEMS.includes(err.status as number)) throw modelUnavailable();
   if (!(err instanceof LlmError) || !KEY_PROBLEMS.includes(err.status as number)) throw err;

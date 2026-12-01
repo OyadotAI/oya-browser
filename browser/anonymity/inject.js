@@ -10,22 +10,34 @@
  * cannot see the helpers, the profile, or that any of it ran.
  */
 
-const { buildMaskPreamble, buildStealthBody, buildPasskeyBody, buildPermissionsBody } = require('./stealth');
+const {
+  buildMaskPreamble,
+  buildStealthBody,
+  buildPasskeyBody,
+  buildPermissionsBody,
+  buildUserAgentDataBody,
+} = require('./stealth');
 const { buildFingerprintBody, buildWorkerBody } = require('./fingerprint');
 
 /**
  * @param {object|null} profile - anonymity profile, or null for stealth only
  * @param {object} [options]
  * @param {boolean} [options.noPasskeyDialog] - the runtime cannot show a passkey dialog (stealth.js)
+ * @param {boolean} [options.noRoamingPasskeyDialog] - the runtime answers this device's passkeys but has no dialog for a security key or phone (stealth.js)
  * @param {boolean} [options.noPermissionPrompt] - the runtime refuses what Chrome would prompt for (stealth.js)
  * @param {boolean} [options.nativeWebRTC] - keep native ICE only for direct, unmanaged desktop browsing
+ * @param {object} [options.userAgentMetadata] - stock Electron only: what navigator.userAgentData says (stealth.js)
  * @returns {string} source for Page.addScriptToEvaluateOnNewDocument
  */
-function buildInjectionScript(profile, { noPasskeyDialog = false, noPermissionPrompt = false, nativeWebRTC = false } = {}) {
+function buildInjectionScript(profile, options = {}) {
+  const { noPasskeyDialog = false, noRoamingPasskeyDialog = false, noPermissionPrompt = false } = options;
+  const { nativeWebRTC = false, userAgentMetadata = null } = options;
   const parts = [buildMaskPreamble()];
+  if (userAgentMetadata) parts.push(buildUserAgentDataBody(userAgentMetadata));
   if (profile) parts.push(buildFingerprintBody(profile, { nativeWebRTC }));
   parts.push(buildStealthBody());
   if (noPasskeyDialog) parts.push(buildPasskeyBody());
+  else if (noRoamingPasskeyDialog) parts.push(buildPasskeyBody({ roamingOnly: true }));
   if (noPermissionPrompt) parts.push(buildPermissionsBody());
   return `(function() {\n'use strict';\n${parts.join('\n')}\n})();`;
 }

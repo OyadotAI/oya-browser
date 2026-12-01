@@ -6,6 +6,12 @@
 
 /** The words the Ask pane shows. */
 export const ASK_TEXT = {
+  /** The pill on a reply where the agent stopped to ask the person something. */
+  needsInput: 'Needs your answer',
+  /** The same pill once the person replied. */
+  answered: 'Answered',
+  /** The composer's placeholder while the agent waits for an answer. */
+  answerPlaceholder: 'Type your answer…',
   /** Explicit permission for another bounded run without repeating completed work. */
   continueTask:
     'Continue the unfinished task from the current page. Check what is already done and do not repeat completed actions.',
@@ -19,6 +25,8 @@ export const ASK_TEXT = {
   errorPrefix: 'Error: ',
   /** The live line before any step is known. */
   thinking: 'Thinking…',
+  /** The live line while a run's dropped connection is being picked up again. */
+  reconnecting: 'Reconnecting…',
   /** The verdicts above a report. */
   done: 'Done',
   failed: 'Could not finish',
@@ -75,6 +83,9 @@ export const CLAIM_CODE = 'claim_required';
 
 /** How the agent opens its report: DONE: or FAILED:, shown as a verdict instead of text. */
 export const VERDICT = /^(DONE|FAILED):\s*/i;
+
+/** How a reply begins when the agent stopped to ask the person (the server's NEEDS_INPUT, agent/loop.ts). */
+export const NEEDS_INPUT = /^NEEDS INPUT:\s*/i;
 
 /** A reply that reports a failed run. */
 export const FAILED_REPLY = /^FAILED:/i;

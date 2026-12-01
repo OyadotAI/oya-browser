@@ -3,11 +3,11 @@
  * checked, the filter, and which dialogs are open. One object, changed by
  * patches.
  */
-import { Monitor, Users, Activity, Workflow } from 'lucide-react';
+import { Monitor, Users, Activity, Workflow, CalendarClock, MessageCircle } from 'lucide-react';
 import type { FleetFilter } from '@/components/dashboard/fleet-strip';
 
 /** The console's tabs. */
-export type MainTab = 'browsers' | 'personas' | 'playbooks' | 'control';
+export type MainTab = 'browsers' | 'personas' | 'playbooks' | 'routines' | 'assistants' | 'control';
 
 /** A tab's key, label and icon. */
 export interface TabSpec {
@@ -24,6 +24,8 @@ export const TABS: TabSpec[] = [
   { key: 'browsers', label: 'Browsers', icon: Monitor },
   { key: 'personas', label: 'Profiles', icon: Users },
   { key: 'playbooks', label: 'Playbooks', icon: Workflow },
+  { key: 'routines', label: 'Routines', icon: CalendarClock },
+  { key: 'assistants', label: 'Assistants', icon: MessageCircle },
   { key: 'control', label: 'Control', icon: Activity },
 ];
 
@@ -94,13 +96,17 @@ export const INITIAL_VIEW: ConsoleView = {
   shot: null,
 };
 
-/** What opening another project resets; the tab and open dialogs stay. */
-export const projectReset = (): Partial<ConsoleView> => ({
+/** Scalar fields cleared when switching to another project. */
+const PROJECT_CLEAR: Partial<ConsoleView> = {
   selected: null,
-  checked: new Set(),
   filter: NO_FILTER,
   openPersona: null,
   stopIds: null,
   connectId: null,
+  shot: null,
+  showStart: false,
   bannerDismissed: false,
-});
+};
+
+/** What opening another project resets; the tab and open dialogs stay. */
+export const projectReset = (): Partial<ConsoleView> => ({ ...PROJECT_CLEAR, checked: new Set() });

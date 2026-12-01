@@ -7,17 +7,17 @@ import {
   type LibraryAction,
   type LibraryPresentation,
 } from '../../../shared/library.ts';
-import { matching, sites, dayLabel, type LibrarySort } from './library-model.ts';
+import { matching, sites, host, dayLabel, type LibrarySort } from './library-model.ts';
 import { heading, emptyState } from './library-copy.ts';
-import { text, row, button } from './library-dom.ts';
+import { text, row, button, downloadRow } from './library-dom.ts';
 /** Library calls remain on the trusted shell bridge. */
-type LibraryBridge = Pick<OyaBrowser, 'readLibrary' | 'libraryAction' | 'onBookmarksBar'>;
+type LibraryBridge = Pick<OyaBrowser, 'readLibrary' | 'libraryAction' | 'onBookmarksBar' | 'onShellCommand'>;
 /** Filter state belongs to this window and never changes saved data. */
 export class LibraryView {
   /** Cancels global listeners and fences late IPC responses on tab switches. */
   private readonly lifetime = new AbortController();
   /** Latest main-process snapshot for this one profile. */
-  private data: LibrarySnapshot = { bookmarks: [], history: [] };
+  private data: LibrarySnapshot = { bookmarks: [], history: [], downloads: [] };
   /** Start with deliberately saved pages. */
   private kind: LibraryKind = 'bookmarks';
   /** Literal multiword search across title and URL. */
@@ -66,6 +66,9 @@ export class LibraryView {
     const options = { signal: this.lifetime.signal };
     const forget = this.bridge.onBookmarksBar(() => void this.refresh());
     this.lifetime.signal.addEventListener('abort', forget, { once: true });
+    // The main process takes Cmd/Ctrl+F before the page sees it, and hands it back here: find is the library's search.
+    const unfind = this.bridge.onShellCommand((name) => name === 'find' && this.element('search').focus());
+    this.lifetime.signal.addEventListener('abort', unfind, { once: true });
     this.root.addEventListener('keydown', (event) => this.key(event), options);
     window.addEventListener('focus', () => void this.refresh(), options);
   }
@@ -109,12 +112,8 @@ export class LibraryView {
     this.search();
     this.element('search').focus();
   }
-  /** Familiar find and close shortcuts work without a page-world bridge. */
+  /** Esc clears the search (Cmd/Ctrl+F arrives as the main process's 'find' command, see events()). */
   private key(event: KeyboardEvent): void {
-    if ((event.metaKey || event.ctrlKey) && event.key === 'f') {
-      event.preventDefault();
-      this.element('search').focus();
-    }
     if (event.key === 'Escape') this.reset();
   }
   /** Main verifies the source entry and profile again before any mutation or navigation. */
@@ -123,7 +122,7 @@ export class LibraryView {
       const data = await this.bridge.libraryAction(this.tabId, action, url);
       this.changed(data, action, url);
     } catch {
-      this.element('status').textContent = 'That page could not be changed. Refresh the library and try again.';
+      this.element('status').textContent = this.failedText();
     }
   }
   /** Preserve keyboard focus after a bookmark change, including when its row disappears. */
@@ -132,8 +131,18 @@ export class LibraryView {
     this.data = data;
     this.render();
     if (action !== 'bookmark' && action !== 'remove') return;
-    this.element('status').textContent = action === 'bookmark' ? 'Bookmark saved' : 'Bookmark removed';
+    this.element('status').textContent = this.changedText(action);
     this.focusChanged(url);
+  }
+  /** What a failed action says. */
+  private failedText(): string {
+    if (this.kind === 'downloads') return 'That file was moved or deleted.';
+    return 'That page could not be changed. Refresh the library and try again.';
+  }
+  /** What a change says to screen readers. */
+  private changedText(action: LibraryAction): string {
+    if (this.kind === 'downloads') return 'Removed from downloads';
+    return action === 'bookmark' ? 'Bookmark saved' : 'Bookmark removed';
   }
   /** Keep a bookmark toggle or the next remaining page in the keyboard sequence. */
   private focusChanged(url?: string): void {
@@ -143,6 +152,7 @@ export class LibraryView {
   }
   /** Summary, site filters and results stay aligned after every operation. */
   private render(): void {
+    if (this.site && !this.data[this.kind].some((page) => host(page) === this.site)) this.site = '';
     const pages = matching(this.data[this.kind], this.query, this.site, this.sort);
     heading(this.root, this.kind, this.data[this.kind].length, pages.length, this.site);
     this.siteFilters();
@@ -184,7 +194,7 @@ export class LibraryView {
   private rows(pages: LibrarySnapshot['history'], content: DocumentFragment): void {
     let group = '';
     pages.forEach((page) => {
-      const label = this.kind === 'history' && this.sort === 'recent' ? dayLabel(page.time) : '';
+      const label = this.kind !== 'bookmarks' && this.sort === 'recent' ? dayLabel(page.time) : '';
       if (label && label !== group) content.append(text('li', 'day-heading', label));
       group = label;
       content.append(this.pageRow(page));
@@ -192,6 +202,8 @@ export class LibraryView {
   }
   /** Bookmark controls always reflect the current snapshot, including in History. */
   private pageRow(page: LibrarySnapshot['history'][number]): HTMLElement {
+    const act = (action: LibraryAction, key: string) => void this.action(action, key);
+    if (this.kind === 'downloads') return downloadRow(page as LibrarySnapshot['downloads'][number], act);
     const saved = this.data.bookmarks.some((entry) => entry.url === page.url);
     return row(page, saved, (action, url) => void this.action(action, url));
   }

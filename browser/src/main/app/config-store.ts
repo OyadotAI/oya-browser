@@ -36,6 +36,10 @@ export interface ConfigValues {
   activeProfileId: string | null;
   /** The browser logins were last imported from. */
   mirroredFrom: string;
+  /** The import waiting for Full Disk Access ('' for the default browser), resumed once Oya can read it. */
+  pendingImport?: string;
+  /** The account the waiting import was asked for (accountOf), so another account never receives it. */
+  pendingImportAccount?: string;
   /** The key as the keychain sealed it, kept when it could not be opened this launch. */
   apiKeySealed?: string;
   /** The persona this browser asks the server for. */
@@ -50,6 +54,12 @@ export interface ConfigValues {
   account?: Record<string, unknown> | null;
   /** The persona's display name, as the server sent it. */
   profileName?: string;
+  /** This install's ChatGPT agent host id: opaque, made once and sent on every sign-in, as OpenAI requires (src/main/chatgpt/auth.ts). */
+  chatgptHostId?: string;
+  /** The client id ChatGPT issued this install; kept even when a code exchange fails, so the retry reuses it rather than re-registering. */
+  chatgptClientId?: string;
+  /** Set when the first-run key route gave the project a model (src/main/chatgpt/onboarding.ts); cleared with a new key. */
+  modelFromKey?: boolean;
   /** Where the person claims a key this app made into an Oya account. */
   claimUrl?: string;
   /** The shell's appearance and panel. */

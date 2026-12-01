@@ -1,5 +1,5 @@
 /**
- * The right-click menu on a page: navigation, clipboard, and the developer
+ * The right-click menu on a page: links, images, navigation, clipboard, and the developer
  * tools (page source and element inspection, shown in the dev panel).
  */
 import type { ContextMenuParams, MenuItemConstructorOptions } from 'electron';
@@ -9,12 +9,20 @@ import { renderedAnalysis } from '../actions/page-format.ts';
 import type { ScriptResult } from '../actions/types.ts';
 import { agentDriving, AGENT_HOLDS_PAGE } from '../shell/control-shield.ts';
 import { PageSource } from './page-source.ts';
+import { languageName } from '../../shared/language.ts';
+import { openLink } from './tab-order.ts';
+import { isIncognito } from '../incognito/index.ts';
+import type { Tab } from './types.ts';
 
 /** The services the menu uses. */
 type Deps = Pick<
   AppServices,
   'tabs' | 'recorder' | 'electron' | 'shell' | 'layout' | 'protection' | 'world' | 'control' | 'config' | 'agentTab'
->;
+> &
+  Partial<Pick<AppServices, 'translation'>>;
+
+/** An image a new tab may open and whose address is worth copying; an inline data: image is only saved or copied. */
+const WEB_ADDRESS = /^https?:/i;
 
 /** The clicked point, as the inspector needs it. */
 type Point = Pick<ContextMenuParams, 'x' | 'y'>;
@@ -81,32 +89,48 @@ export class ContextMenu {
   show(view: PageView, params: ContextMenuParams): void {
     const template = [
       ...this.linkItems(params, view),
+      ...this.imageItems(params, view),
       ...this.navigationItems(view),
       ...editItems(params),
       ...this.toolItems(view, params),
     ];
-    const menu = this.deps.electron.Menu.buildFromTemplate(template);
-    menu.popup({ window: this.deps.shell.window ?? undefined });
+    this.deps.electron.Menu.buildFromTemplate(template).popup({ window: this.deps.shell.window ?? undefined });
   }
 
-  /** "Open Link in New Tab", when a link was clicked. */
+  /** "Open Link in New Tab", when a link was clicked: it opens right of this tab, in the background. */
   private linkItems(params: ContextMenuParams, view: PageView): MenuItemConstructorOptions[] {
     if (!params.linkURL) return [];
     return [
       {
         label: 'Open Link in New Tab',
-        click: () => this.deps.tabs.createTab(params.linkURL, true, undefined, view.webContents.session),
+        click: () => openLink(this.deps.tabs, { page: view, url: params.linkURL }),
       },
       { type: 'separator' },
     ];
   }
 
-  /** Goes back or forward once a recording in progress has the step. */
+  /**
+   * Save Image and Copy Image when an image was clicked, plus Open Image in New Tab and Copy Image Address
+   * when it has a web address. Google's results are images, often inline data: ones, which a tab
+   * should not open. The download goes through the session's downloads, so an agent's page still asks with Save As.
+   */
+  private imageItems(params: ContextMenuParams, view: PageView): MenuItemConstructorOptions[] {
+    if (params.mediaType !== 'image' || !params.srcURL) return [];
+    const src = params.srcURL;
+    const web = WEB_ADDRESS.test(src);
+    const open = { label: 'Open Image in New Tab', click: () => openLink(this.deps.tabs, { page: view, url: src }) };
+    const address = { label: 'Copy Image Address', click: () => this.deps.electron.clipboard.writeText(src) };
+    const save = { label: 'Save Image', click: () => view.webContents.downloadURL(src) };
+    const copy = { label: 'Copy Image', click: () => view.webContents.copyImageAt(params.x, params.y) };
+    return [...(web ? [open] : []), save, copy, ...(web ? [address] : []), { type: 'separator' }];
+  }
+
+  /** Goes back or forward once a recording in progress has the step; an incognito page is never a step. */
   private goInHistory(view: PageView, action: 'go_back' | 'go_forward'): () => Promise<unknown> {
-    return () =>
-      this.deps.recorder
-        .recordHistory(action)
-        .finally(() => (action === 'go_back' ? view.webContents.goBack() : view.webContents.goForward()));
+    return () => {
+      const step = isIncognito(view.webContents.session) ? Promise.resolve() : this.deps.recorder.recordHistory(action);
+      return step.finally(() => (action === 'go_back' ? view.webContents.goBack() : view.webContents.goForward()));
+    };
   }
 
   /** Back, Forward, Reload. */
@@ -120,9 +144,32 @@ export class ContextMenu {
     ];
   }
 
-  /** View Page Source, Inspect Element, Open DevTools. */
+  /**
+   * "Translate to {language}", or "Show Original" once translated: works whatever the
+   * page declares. Left out where translation does not exist (governed, cloud,
+   * recording, not a web page); disabled, and checked again on click, on an agent's tab.
+   */
+  private translateItems(view: PageView): MenuItemConstructorOptions[] {
+    const { translation, agentTab } = this.deps;
+    const tab = this.deps.tabs.list.find((t) => t.view === view);
+    if (!translation || !tab || !translation.offered(tab)) return [];
+    const undo = translation.translated(tab);
+    const label = undo ? 'Show Original' : `Translate to ${languageName(translation.target(), translation.target())}`;
+    const click = () => this.chooseTranslation(tab, undo);
+    return [{ label, enabled: agentTab.humanMay(tab.id), click }, { type: 'separator' }];
+  }
+
+  /** Native menus do not consume promises; translation owns failure feedback while this edge contains rejection. */
+  private chooseTranslation(tab: Tab, undo: boolean): void {
+    const { translation, agentTab } = this.deps;
+    if (!translation || !agentTab.humanMay(tab.id)) return;
+    void (undo ? translation.showOriginal(tab) : translation.translate(tab)).catch(() => {});
+  }
+
+  /** Translate (when it applies), then View Page Source, Inspect Element, Open DevTools. */
   private toolItems(view: PageView, params: ContextMenuParams): MenuItemConstructorOptions[] {
     return [
+      ...this.translateItems(view),
       { label: 'View Page Source', click: () => this.viewPageSource(view) },
       { label: 'Inspect Element', click: () => this.inspectElement(view, params) },
       { label: 'Open DevTools', click: () => view.webContents.openDevTools({ mode: 'detach' }) },

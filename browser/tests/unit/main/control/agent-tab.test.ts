@@ -15,8 +15,11 @@ const AGENT = { mode: 'agent', mine: false, interactive: false, connected: true,
 function setup(state: object = AGENT, shown = 1) {
   const views = { 1: { id: 'view-1' }, 2: { id: 'view-2' } };
   const tabs = {
-    activeTabId: shown,
+    activeTabId: shown as number | null,
     created: [] as string[],
+    closed: [] as number[],
+    activateTab: (id: number) => void (tabs.activeTabId = id),
+    closeTab: (id: number) => void tabs.closed.push(id),
     find: (id: number) => (id in views ? { id, view: views[id as keyof typeof views] } : undefined),
     getActiveView: () => views[tabs.activeTabId as 1 | 2],
     createTab: (url: string, activate: boolean) => {
@@ -168,4 +171,136 @@ it('a finished run gives its first tab back, so the next run starts afresh', () 
     agentTab.release();
     assert.equal(agentTab.mayWorkIn(1), false);
   });
+});
+
+it('after a lane is released, the next lane takes the shown tab, not a new background one', () => {
+  const { agentTab, tabs } = setup();
+  inLane('sign-in', () => agentTab.drive());
+  inLane('sign-in', () => agentTab.release());
+  inLane('request', () => agentTab.drive());
+  assert.deepEqual(agentTab.claimed(), [1]);
+  assert.deepEqual(tabs.created, []);
+});
+
+it("a released lane's lapse is cleared, so finished lanes leave no timers behind", () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const { agentTab } = setup();
+    inLane('sign-in', () => agentTab.drive());
+    inLane('sign-in', () => agentTab.release());
+    // A leak shows nowhere else: one timer and one entry left behind per finished lane.
+    assert.equal((agentTab as any).lapses.size, 0);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+it('a finished run closes the tabs it opened and brings a watching person back to the tab it started in', () => {
+  const { agentTab, tabs } = setup();
+  agentTab.drive();
+  const opened = agentTab.opened(tabs.createTab('https://a.test', true));
+  tabs.activeTabId = opened;
+  agentTab.release();
+  assert.deepEqual([tabs.closed, tabs.activeTabId], [[opened], 1]);
+});
+
+it('a finished run leaves the person where they are when they were not watching it', () => {
+  const { agentTab, tabs } = setup();
+  agentTab.drive();
+  agentTab.opened(tabs.createTab('https://a.test', false));
+  tabs.activeTabId = 2;
+  agentTab.release();
+  assert.equal(tabs.activeTabId, 2);
+  assert.equal(tabs.closed.length, 1);
+});
+
+it("a finished run closes only its own tabs, never another agent's or the person's", () => {
+  const { agentTab, tabs } = setup();
+  inLane('a', () => agentTab.drive());
+  const theirs = inLane('b', () => agentTab.opened(tabs.createTab('https://b.test', false)));
+  inLane('a', () => agentTab.release());
+  assert.equal(tabs.closed.includes(theirs), false);
+  assert.equal(tabs.closed.includes(2), false);
+});
+
+it("an SDK browser's lane opens a tab of its own and leaves the person's shown tab alone", () => {
+  const { agentTab, tabs } = setup();
+  inLane('sdk-script', () => agentTab.drive());
+  assert.equal(tabs.created.length, 1);
+  assert.equal(tabs.created[0].endsWith(' shown'), true);
+  assert.deepEqual(agentTab.claimed(), [3]);
+  assert.equal(agentTab.humanMay(1), true);
+});
+
+it('an SDK lane beside another agent opens its tab in the background', () => {
+  const { agentTab, tabs } = setup();
+  inLane('mcp-agent', () => agentTab.drive());
+  inLane('sdk-script', () => agentTab.drive());
+  assert.equal(tabs.created.length, 1);
+  assert.equal(tabs.created[0].endsWith(' shown'), false);
+});
+
+it('every call of one SDK lane stays in its one tab', () => {
+  const { agentTab, tabs } = setup();
+  inLane('sdk-script', () => agentTab.drive());
+  inLane('sdk-script', () => agentTab.drive());
+  inLane('sdk-script', () => agentTab.drive());
+  assert.equal(tabs.created.length, 1);
+  assert.deepEqual(agentTab.claimed(), [3]);
+});
+
+it('an ended SDK lane closes the tab it worked in', () => {
+  const { agentTab, tabs } = setup();
+  inLane('sdk-script', () => agentTab.drive());
+  inLane('sdk-script', () => agentTab.release());
+  assert.deepEqual(tabs.closed, [3]);
+  assert.deepEqual(agentTab.claimed(), []);
+});
+
+it('an SDK lane that went quiet takes its own tab back, not a second one', () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    const { agentTab, tabs } = setup();
+    inLane('sdk-script', () => agentTab.drive());
+    mock.timers.tick(LANE_IDLE_MS);
+    assert.deepEqual(agentTab.claimed(), []);
+    inLane('sdk-script', () => agentTab.drive());
+    assert.equal(tabs.created.length, 1);
+    assert.deepEqual(agentTab.claimed(), [3]);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+it('an offline MCP lane keeps access to its starting tab after opening a new tab and releases on end', () => {
+  const { agentTab, tabs } = setup({ connected: false, mode: 'agent', interactive: false, localClients: 0 });
+  inLane('mcp-offline', () => {
+    agentTab.noteHome();
+    const second = agentTab.opened(tabs.createTab('https://new.test', true));
+    assert.equal(agentTab.mayWorkIn(1), true);
+    assert.equal(agentTab.mayWorkIn(second), true);
+    agentTab.release();
+    assert.deepEqual(tabs.closed, [second]);
+    assert.equal(agentTab.mayWorkIn(1), false);
+  });
+});
+
+it('a second agent beside an active one keeps its own background tab as home and never gets the person’s tab', () => {
+  const { agentTab, tabs } = setup();
+  inLane('agent-1', () => agentTab.drive());
+  tabs.activeTabId = 2;
+  inLane('agent-2', () => {
+    agentTab.drive();
+    assert.equal(agentTab.mayWorkIn(1), false);
+    assert.equal(agentTab.mayWorkIn(2), false);
+    assert.equal(agentTab.mayWorkIn(3), true);
+    tabs.activeTabId = 3;
+    agentTab.release();
+  });
+  assert.deepEqual(tabs.closed, []);
+  assert.equal(tabs.activeTabId, 3);
+  assert.equal(
+    inLane('agent-2', () => agentTab.mayWorkIn(3)),
+    false,
+  );
 });

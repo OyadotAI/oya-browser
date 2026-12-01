@@ -2,6 +2,7 @@
  * REST routes: fleet.
  */
 
+import { enabled as assistantsEnabled } from '../assistants/constants.ts';
 import { Router } from 'express';
 import { authMiddleware, provisionKeys } from '../auth/service.ts';
 import { registry } from '../browsers/registry.ts';
@@ -86,7 +87,10 @@ async function fleetView(key) {
  * variant, because the key is the whole identity.
  */
 router.get('/fleet', authMiddleware, async (req, res) => {
-  res.json(await fleetView(getKey(req)));
+  res.json({
+    ...(await fleetView(getKey(req))),
+    assistants_enabled: assistantsEnabled() && !req.principal.sessionId && req.principal.role !== 'browser',
+  });
 });
 
 /** The caller's own usage and remaining allowance, no admin key needed. */

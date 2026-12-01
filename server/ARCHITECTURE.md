@@ -9,6 +9,14 @@ The standards every part shares (size limits, documentation, no magic numbers)
 are in the root [ARCHITECTURE.md](../ARCHITECTURE.md) and enforced by
 `npm run lint`. This file covers what is specific to the server.
 
+## Page translation
+
+Personal desktop page translation uses `modules/translate/`. Its bounded route
+shares Assistant's model admission, quota and usage billing while keeping page
+text out of application logs and persistence. The client confirms data transfer
+before requesting it. Completed model requests count even if the person stopped
+the page translation while they were outstanding. Server-run browsers are refused.
+
 ## Cloud browser images
 
 Oya Cloud starts browser sandboxes from a Daytona snapshot; deploying the
@@ -65,15 +73,16 @@ entry file (`service.ts`, `routes.ts`, `socket.ts`). Other code imports the
 facade only. Behind it the work is split by responsibility, one job per file.
 `browsers/connection/` shows every pattern at small scale:
 
-| File                                                                        | Role                                                                                       |
-| :-------------------------------------------------------------------------- | :----------------------------------------------------------------------------------------- |
-| `browsers/socket.ts`                                                        | Facade: `handleConnection`, `sendCommand`, `takeDialogNote`                                |
-| `connection/browser-connection.ts`                                          | Runs a connection's stages in order: admission, registration, welcome, heartbeat           |
-| `connection/admission.ts`, `registration.ts`, `identity.ts`, `heartbeat.ts` | One stage each                                                                             |
-| `connection/handlers/`                                                      | Command map: message type → handler, grouped by topic                                      |
-| `connection/transports/`                                                    | Strategy: `CommandTransport`, with `DriverTransport` and `SocketTransport` implementations |
-| `connection/commands.ts`                                                    | Facade over the transports: slot, dispatch, outcome                                        |
-| `connection/constants.ts`                                                   | Every number, by name                                                                      |
+| File                                                                        | Role                                                                                                                      |
+| :-------------------------------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
+| `browsers/socket.ts`                                                        | Facade: `handleConnection`, `sendCommand`, `takeDialogNote`, `releaseBrowser`                                             |
+| `connection/browser-connection.ts`                                          | Runs a connection's stages in order: admission, registration, welcome, heartbeat                                          |
+| `connection/admission.ts`, `registration.ts`, `identity.ts`, `heartbeat.ts` | One stage each                                                                                                            |
+| `connection/handlers/`                                                      | Command map: message type → handler, grouped by topic                                                                     |
+| `connection/transports/`                                                    | Strategy: `CommandTransport`, with `DriverTransport` and `SocketTransport` implementations                                |
+| `connection/commands.ts`                                                    | Facade over the transports: slot, dispatch, outcome                                                                       |
+| `connection/release.ts`                                                     | Releases only the current registration: pending commands, relays, usage clock and persona before disconnect observers run |
+| `connection/constants.ts`                                                   | Every number, by name                                                                                                     |
 
 The other patterns in use:
 

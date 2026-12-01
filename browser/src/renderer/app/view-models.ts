@@ -8,11 +8,12 @@
 import { ChecklistViewModel } from '../features/connection/view-models/checklist-view-model.ts';
 import { RendererConstants as C } from '../core/constants.ts';
 import { NotificationsViewModel } from '../features/notifications/index.ts';
+import { ProfilesViewModel } from '../features/profiles/index.ts';
 import type { OyaBrowser } from '../core/bridge.ts';
 import { ShellViewModel } from './shell-view-model.ts';
 import { PanelViewModel, type FrameClock } from './panel/panel-view-model.ts';
 import { PlaybooksViewModel } from '../features/playbooks/index.ts';
-import { AskSessions } from '../features/ask/index.ts';
+import { AskSessions, PersonaViewModel } from '../features/ask/index.ts';
 import {
   ThemeViewModel,
   AgentActivityViewModel,
@@ -22,7 +23,7 @@ import {
 } from '../features/chrome/index.ts';
 import { reducedMotion } from '../hooks/index.ts';
 import { TabStripViewModel, TabDragViewModel, TabCardViewModel, type TabDragGate } from '../features/tabs/index.ts';
-import { ToolbarViewModel } from '../features/toolbar/index.ts';
+import { ToolbarViewModel, type TranslateHost } from '../features/toolbar/index.ts';
 import { StartViewModel } from '../features/start/index.ts';
 import { ActionsViewModel, NetLogViewModel, SourceViewModel } from '../features/inspect/index.ts';
 import { RoutinesViewModel } from '../features/routines/index.ts';
@@ -156,9 +157,20 @@ function toolModels(root: ShellViewModels): Pick<ShellViewModels, 'ask' | 'studi
 function featureModels(root: ShellViewModels): Pick<ShellViewModels, FeatureKeys> {
   const { env, panel, control } = root;
   const chrome = chromeModels(env);
-  const toolbar = new ToolbarViewModel(env.bridge);
+  const tools = toolModels(root);
+  const toolbar = new ToolbarViewModel(env.bridge, translateHost(root, tools.ask));
   const tabs = tabModels(env, tabDragGate(control, env.frames));
-  return { ...toolModels(root), chrome, toolbar, tabs, inspect: inspectModels(env, panel) };
+  return { ...tools, chrome, toolbar, tabs, inspect: inspectModels(env, panel) };
+}
+
+/** Where the translate chip's setup clicks go: the Assistant panel's sign-in and model cards, and the claim page. */
+function translateHost({ env, panel }: ShellViewModels, ask: ShellViewModels['ask']): TranslateHost {
+  return {
+    openAsk: () => void panel.open('chat'),
+    openModels: () => void panel.open('chat').then(() => ask.state.current.model.openCard()),
+    openClaim: () => void env.bridge.openClaim(),
+    focusAddress: focusById(env.frames, 'url-bar'),
+  };
 }
 
 /** Theme, the agent's activity, the page backdrop and the launch. */
@@ -247,6 +259,8 @@ export interface ConnectionModels {
   pill: ConnectionPillViewModel;
   /** The coding agents the footer connects to Oya's MCP port. */
   agents: AgentsViewModel;
+  /** The profile circle's card: the browsing profiles and Settings. */
+  profiles: ProfilesViewModel;
 }
 
 /** The account page's parts, then the dialog over them. */
@@ -289,6 +303,14 @@ function paletteHost(root: ShellViewModels) {
   };
 }
 
+/** The toolbar's end: the connection pill, the coding agents, and the profile circle's card (whose Settings opens the account page, as the circle used to). */
+function toolbarModels(bridge: PageEnvironment['bridge'], shell: ShellViewModel, dialog: ShellDialogViewModel) {
+  const pill = new ConnectionPillViewModel({ bridge, shell, account: dialog });
+  const persona = new PersonaViewModel(bridge);
+  const profiles = new ProfilesViewModel({ bridge, persona, openSettings: () => pill.click() });
+  return { pill, agents: new AgentsViewModel(bridge), profiles };
+}
+
 /** The connection feature, wired to the panel, the studio and the toolbar. */
 function connectionModels(env: PageEnvironment, root: ShellViewModels): ConnectionModels {
   const { bridge, platform } = env;
@@ -297,6 +319,6 @@ function connectionModels(env: PageEnvironment, root: ShellViewModels): Connecti
   const [setup, checklist] = [new SetupViewModel({ bridge, shell }), new ChecklistViewModel(bridge)];
   const [reconnect, updates] = [new ReconnectViewModel({ bridge, shell, dialog, setup }), new UpdatesViewModel(bridge)];
   const palette = new PaletteViewModel({ bridge, panel, shell, dialog, updates, host: paletteHost(root), platform });
-  const [pill, agents] = [new ConnectionPillViewModel({ bridge, shell, account: dialog }), new AgentsViewModel(bridge)];
-  return { ...parts, dialog, setup, checklist, reconnect, updates, palette, pill, agents };
+  const toolbar = toolbarModels(bridge, shell, dialog);
+  return { ...parts, dialog, setup, checklist, reconnect, updates, palette, ...toolbar };
 }

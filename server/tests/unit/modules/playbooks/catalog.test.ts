@@ -67,6 +67,128 @@ describe('playbook catalog', () => {
       browser.disconnect();
     });
 
+    it('starts a run that switched tabs before its work in the tab it worked in', async () => {
+      const run = {
+        prompt: 'Search for {{query}}',
+        steps: [
+          { action: 'navigate', url: 'https://www.wikipedia.org/', start: true },
+          { action: 'open_tab', url: 'https://en.wikipedia.org/' },
+          { action: 'switch_tab', tabUrl: 'https://www.wikipedia.org/' },
+          { action: 'type', text: '{{query}}', el: { type: 'input', name: 'search' } },
+        ],
+      };
+      await catalog.create(KEY, 'b-tabs', 'wikipedia-search', run);
+      const steps = keyConfig.getPlaybook(KEY, 'wikipedia-search').steps;
+      assert.deepEqual(
+        steps.map((step) => step.action),
+        ['navigate', 'type'],
+      );
+      assert.equal(steps[0].url, 'https://www.wikipedia.org/');
+    });
+
+    it('drops the agent’s run-up before its first real action, starting from that page', async () => {
+      const run = {
+        prompt: 'Order a large pizza for {{name}}',
+        steps: [
+          { action: 'navigate', url: 'https://httpbin.org/forms/post', start: true },
+          { action: 'scroll', direction: 'up', amount: 1000 },
+          { action: 'close_tab', tabUrl: 'https://httpbin.org/forms/post' },
+          { action: 'open_tab', url: 'https://httpbin.org/forms/post' },
+          { action: 'press_key', key: 'Tab' },
+          { action: 'reload' },
+          { action: 'type', text: '{{name}}', el: { type: 'input', name: 'custname' } },
+          { action: 'click', el: { type: 'button', text: 'Submit order' } },
+        ],
+      };
+      await catalog.create(KEY, 'b-runup', 'pizza-clean', run);
+      const steps = keyConfig.getPlaybook(KEY, 'pizza-clean').steps;
+      assert.deepEqual(
+        steps.map((step) => step.action),
+        ['navigate', 'type', 'click'],
+      );
+      assert.equal(steps[0].url, 'https://httpbin.org/forms/post');
+    });
+
+    it('keeps the whole run when the run-up ends on a page it cannot name, such as after closing a tab', async () => {
+      const run = {
+        prompt: 'p',
+        steps: [
+          { action: 'navigate', url: 'https://a.test/', start: true },
+          { action: 'open_tab', url: 'https://b.test/' },
+          { action: 'close_tab' },
+          { action: 'click', el: { text: 'Go' } },
+        ],
+      };
+      await catalog.create(KEY, 'b-close', 'close', run);
+      assert.deepEqual(
+        keyConfig.getPlaybook(KEY, 'close').steps.map((step) => step.action),
+        ['navigate', 'open_tab', 'close_tab', 'click'],
+      );
+    });
+
+    it('keeps a tab switch after the work has begun', async () => {
+      const run = {
+        prompt: 'p',
+        steps: [
+          { action: 'navigate', url: 'https://a.test/', start: true },
+          { action: 'click', el: { text: 'Open portal' } },
+          { action: 'switch_tab', tabUrl: 'https://b.test/' },
+          { action: 'click', el: { text: 'Continue' } },
+        ],
+      };
+      await catalog.create(KEY, 'b-switch', 'switch', run);
+      assert.deepEqual(
+        keyConfig.getPlaybook(KEY, 'switch').steps.map((step) => step.action),
+        ['navigate', 'click', 'switch_tab', 'click'],
+      );
+    });
+
+    it('keeps typing into a focused field and key chords, with their variables', async () => {
+      const run = {
+        prompt: 'Order a large pizza for {{name}}',
+        steps: [
+          { action: 'navigate', url: 'https://httpbin.org/forms/post', start: true },
+          { action: 'keyboard_type', text: '{{name}}' },
+          { action: 'key_chord', key: 'Control+a' },
+          { action: 'click', el: { type: 'button', text: 'Submit order' } },
+        ],
+      };
+      const described = await catalog.create(KEY, 'b-keys', 'pizza', run);
+      assert.deepEqual(
+        keyConfig.getPlaybook(KEY, 'pizza').steps.map((step) => step.action),
+        ['navigate', 'keyboard_type', 'key_chord', 'click'],
+      );
+      assert.ok(described.variables.includes('name'));
+    });
+
+    it('refuses a run past the step limit rather than saving it cut short', async () => {
+      const steps = [{ action: 'navigate', url: 'https://a.test/', start: true }];
+      for (let i = 0; i < 500; i++) steps.push({ action: 'press_key', key: 'Tab' } as any);
+      await assert.rejects(catalog.create(KEY, 'b-long', 'long', { prompt: 'p', steps }), {
+        status: 400,
+        message: /limited to 500 steps/,
+      });
+    });
+
+    it('drops an action replay has no handler for, and keeps the flags replay reads', async () => {
+      const run = {
+        prompt: 'p',
+        steps: [
+          { action: 'navigate', url: 'https://a.test/', start: true },
+          { action: 'teleport' },
+          { action: 'click', unaimable: true, optional: true },
+          { action: 'press_key', key: 'Enter' },
+        ],
+      };
+      await catalog.create(KEY, 'b-flags', 'flags', run);
+      const steps = keyConfig.getPlaybook(KEY, 'flags').steps;
+      assert.deepEqual(
+        steps.map((step) => step.action),
+        ['navigate', 'click', 'press_key'],
+      );
+      assert.deepEqual([steps[1].unaimable, steps[1].optional], [true, true]);
+    });
+
     it('keeps a workflow run’s declared variables, with non-secret defaults', async () => {
       const run = {
         schemaVersion: 2,
@@ -179,5 +301,22 @@ describe('playbook catalog', () => {
     it('answers 404 for a playbook that does not exist', async () => {
       await assert.rejects(catalog.remove(KEY, 'ghost'), { status: 404, message: 'No playbook named ghost' });
     });
+  });
+});
+
+describe('describing a playbook', () => {
+  it('leaves its secrets’ values out of the defaults a list or save answers', () => {
+    const pb = {
+      name: 'login',
+      steps: [{ action: 'type', text: '{{pw}}' }],
+      defaults: { email: 'a@x', pw: 'hunter2' },
+      secrets: ['pw'],
+    };
+    assert.deepEqual(catalog.describe(pb).defaults, { email: 'a@x' });
+  });
+
+  it('names its secrets, recorded or declared on a variable, without their values', () => {
+    const pb = { name: 'w', steps: [], secrets: ['pw'], variables: { pin: { secret: true }, q: { default: 'x' } } };
+    assert.deepEqual(catalog.describe(pb).secrets, ['pw', 'pin']);
   });
 });

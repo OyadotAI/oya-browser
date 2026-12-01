@@ -11,6 +11,10 @@ name: Redeploy Prod (no new release)
 on:
   workflow_dispatch:
     inputs:
+      assistants_only:
+        description: 'Apply only the hosted Assistants setting to the running server'
+        type: boolean
+        default: false
       snapshot:
         description: 'DAYTONA_SNAPSHOT to deploy (blank = keep the one prod runs now)'
         required: false
@@ -26,6 +30,9 @@ permissions:
 jobs:
   redeploy:
     name: Re-apply secrets and restart
+    concurrency:
+      group: deploy-oya-browser
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     # Same gate as a release: prod waits for an approver set under Settings > Environments.
     environment:
@@ -55,8 +62,11 @@ jobs:
         cluster_name: ${{ secrets.GKE_CLUSTER }}
         location: ${{ secrets.GKE_ZONE }}
         project_id: ${{ secrets.GKE_PROJECT }}
+        # IAM-checked DNS endpoint: the clusters' public IP endpoint is being closed.
+        use_dns_based_endpoint: true
 
     - name: Apply secrets
+      if: ${{ !inputs.assistants_only }}
       env:
         SNAPSHOT_INPUT: ${{ inputs.snapshot }}
         DAYTONA_API_KEY: ${{ secrets.DAYTONA_API_KEY }}
@@ -68,6 +78,7 @@ jobs:
         SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         # Every table lives in Postgres (the Supabase project's own); Supabase itself is sign-in only.
         DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        KEEL_DATABASE_URL: ${{ secrets.KEEL_DATABASE_URL }}
         # Turnstile captcha on sign-in and sign-up. Optional: off when unset.
         TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
         TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
@@ -92,6 +103,7 @@ jobs:
           --from-literal=SUPABASE_SERVICE_KEY="${SUPABASE_SERVICE_KEY}" \
           --from-literal=OYA_STORAGE=postgres \
           --from-literal=DATABASE_URL="${DATABASE_URL}" \
+          --from-literal=KEEL_DATABASE_URL="${KEEL_DATABASE_URL}" \
           --from-literal=TURNSTILE_SITE_KEY="${TURNSTILE_SITE_KEY}" \
           --from-literal=TURNSTILE_SECRET_KEY="${TURNSTILE_SECRET_KEY}" \
           --from-literal=OYA_PROFILE_SECRET="${OYA_PROFILE_SECRET}" \
@@ -103,11 +115,24 @@ jobs:
           -n ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
 
     - name: Restart the server so it picks the secret up
+      if: ${{ !inputs.assistants_only }}
       run: |
         kubectl rollout restart deployment/server -n ${{ env.NAMESPACE }}
         kubectl rollout status deployment/server -n ${{ env.NAMESPACE }} --timeout=180s
 
     - name: Confirm what the server is now provisioning from
+      if: ${{ !inputs.assistants_only }}
       run: |
         kubectl get secret app-secrets -n ${{ env.NAMESPACE }} \
           -o jsonpath='{.data.DAYTONA_SNAPSHOT}' | base64 -d; echo
+
+    - name: Apply the production Assistants setting
+      if: inputs.assistants_only
+      run: |
+        kubectl patch deployment/server -n "$NAMESPACE" --type=strategic --patch-file k8s/overlays/prod/assistants.yaml
+        kubectl rollout status deployment/server -n "$NAMESPACE" --timeout=600s
+        kubectl exec -n "$NAMESPACE" deployment/server -c server -- node --input-type=module -e '
+          const response = await fetch("http://127.0.0.1:3100/api/assistants", { signal: AbortSignal.timeout(10000) });
+          console.log("Production Assistants API returned HTTP", response.status);
+          if (response.status !== 401) process.exitCode = 1;
+        '

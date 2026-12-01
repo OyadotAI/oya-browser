@@ -84,6 +84,21 @@ describe('Persona', () => {
     assert.equal(ctx.persona.session().name, 'persist:oya-p1');
   });
 
+  it('revokes native passkey consent immediately after advancing the profile epoch and before storage work', async () => {
+    const previous = ctx.persona.policyEpoch;
+    let calls = 0;
+    ctx.passkeys = {
+      sync: () => {
+        calls++;
+        assert.notEqual(ctx.persona.policyEpoch, previous);
+        order.push('cancel-passkey');
+      },
+    };
+    await ctx.persona.applyServerFingerprint(PROFILE, [], 9000);
+    assert.equal(order[0], 'cancel-passkey');
+    assert.equal(calls, 1);
+  });
+
   it('summarizes a fingerprint for the debug bar', () => {
     assert.deepEqual(fingerprintSummary(PROFILE), {
       id: 'p1',
@@ -119,6 +134,12 @@ describe('Persona', () => {
     ]);
     assert.equal(ctx.config.values.activeProfileId, 'p1');
     assert.equal(ctx.shell.sentOn('fingerprint-changed')[0].id, 'p1');
+  });
+
+  it('switching persona closes every incognito window before the old jar, so no incognito page is reopened', async () => {
+    ctx.windows = { closeIncognito: () => order.push('close-incognito') };
+    await ctx.persona.applyServerFingerprint(PROFILE, [{}, {}], 9000);
+    assert.deepEqual(order.slice(0, 2), ['close-incognito', 'drop']);
   });
 
   it('restores the last session only after the persona cookies are in the jar, and a switch restores none of its own', async () => {
@@ -209,6 +230,7 @@ function nativePersonaFixture() {
   const session = {
     setPermissionRequestHandler() {},
     setPermissionCheckHandler() {},
+    on() {},
     async setProxy() {
       events.push('proxy');
     },

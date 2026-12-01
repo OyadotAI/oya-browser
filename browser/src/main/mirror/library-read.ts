@@ -11,6 +11,7 @@ import { sqliteRows } from './sqlite.ts';
 import { firefoxProfile } from './firefox.ts';
 import { plistJson } from './safari.ts';
 import type { LibraryEntry } from '../library/index.ts';
+import { reportError } from '../app/sentry.ts';
 import {
   IMPORTED_HISTORY_LIMIT,
   MAC_EPOCH_OFFSET_S,
@@ -25,6 +26,12 @@ export interface ImportedLibrary {
   bookmarks: LibraryEntry[];
   /** Visited pages, newest first. */
   history: LibraryEntry[];
+}
+
+/** A partial import distinguishes absent content from an unreadable part of the profile. */
+export interface LibraryReadResult extends ImportedLibrary {
+  /** Safe part-specific failures without local paths or private content. */
+  warnings: string[];
 }
 
 /** A node of Chromium's Bookmarks file: a folder with children, or a URL. */
@@ -92,7 +99,8 @@ const query = (file: string, sql: string): Row[] => sqliteRows<Row>(file, sql);
 function tolerant(read: () => LibraryEntry[]): LibraryEntry[] {
   try {
     return read();
-  } catch {
+  } catch (error) {
+    reportError(error, { area: 'import-library' });
     return [];
   }
 }
@@ -106,6 +114,48 @@ function chromiumLibrary(profileDir: string): ImportedLibrary {
     history: tolerant(() => query(file('History'), CHROMIUM_HISTORY).map(entryOf(webkitMs))),
   };
 }
+
+/** A part that exists but could not be read: report the real cause, and warn the person in plain words. */
+function unreadable(error: unknown, label: string, warnings: string[]): void {
+  reportError(error, { area: 'import-library', part: label });
+  warnings.push(`${label} could not be read. Check this profile’s file permissions and try again.`);
+}
+
+/** Reads one part without allowing file symlinks to escape the selected profile. */
+function libraryPart(file: string, label: string, read: () => LibraryEntry[], warnings: string[]): LibraryEntry[] {
+  try {
+    requireSourceFile(file);
+    return read();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable(error, label, warnings);
+    return [];
+  }
+}
+
+/** Offline reads refuse links and directories instead of following them outside the selected profile. */
+function requireSourceFile(file: string): void {
+  const info = fs.lstatSync(file);
+  if (info.isSymbolicLink() || !info.isFile()) throw Error('Unsupported source file');
+}
+
+/** Chromium's readable library is independent of its encrypted cookies and executable. */
+export function readLibraryDetailed(userDataDir: string, profile: string): LibraryReadResult {
+  const folder = path.join(userDataDir, profile);
+  const [bookmarksFile, historyFile] = ['Bookmarks', 'History'].map((name) => path.join(folder, name));
+  const warnings: string[] = [];
+  const bookmarks = libraryPart(bookmarksFile, 'Bookmarks', () => readChromiumBookmarks(bookmarksFile), warnings);
+  const history = libraryPart(historyFile, 'History', () => readChromiumHistory(historyFile), warnings);
+  return { bookmarks, history, warnings };
+}
+
+/** Flatten the selected profile's saved folders without exposing unreadable file details. */
+function readChromiumBookmarks(file: string): LibraryEntry[] {
+  return Object.values(JSON.parse(fs.readFileSync(file, 'utf8')).roots ?? {}).flatMap((node) =>
+    chromiumBookmarks(node as ChromiumNode),
+  );
+}
+/** Recent visits use the same bound and timestamp conversion as existing imports. */
+const readChromiumHistory = (file: string): LibraryEntry[] => query(file, CHROMIUM_HISTORY).map(entryOf(webkitMs));
 
 /** A node of Safari's Bookmarks.plist: a list with children, or a leaf with an address. */
 interface SafariNode {

@@ -5,6 +5,7 @@
  * feature's, after the page-wide ones app/main.tsx loads first.
  */
 import { NotificationsButton, NotificationsCenter } from '../features/notifications/index.ts';
+import { ProfilesCard } from '../features/profiles/index.ts';
 import { BrowserFooter } from './browser-footer.tsx';
 import { useViewModel } from '../hooks/index.ts';
 import { IconButton } from '../ui/index.ts';
@@ -22,7 +23,7 @@ import {
 import { ControlBar, blockedActions } from '../features/control/index.ts';
 import { BrandMark, ThemeSelect, PageBackdrop, Launch, useChromeRoot } from '../features/chrome/index.ts';
 import { TabBar, TabCard } from '../features/tabs/index.ts';
-import { BookmarksBar, Toolbar } from '../features/toolbar/index.ts';
+import { BookmarksBar, FindBar, ShareChipButton, Toolbar } from '../features/toolbar/index.ts';
 import { LibraryPage } from '../features/library/index.tsx';
 import { StartPage } from '../features/start/index.ts';
 import { PlaybooksPane } from '../features/playbooks/index.ts';
@@ -58,12 +59,16 @@ function ToolbarEnd({ vms }: ShellRootProps) {
   return (
     <>
       <NotificationsButton vm={vms.notifications} />
-      <ProfileButton pill={vms.connection.pill} account={vms.connection.account} />
+      <ProfileButton
+        pill={vms.connection.pill}
+        account={vms.connection.account}
+        onOpen={() => vms.connection.profiles.toggle()}
+      />
     </>
   );
 }
 
-/** The tab bar, the toolbar under it, and the bookmarks bar under that. */
+/** The tab bar, the toolbar under it, the bookmarks bar under that, and the find bar when it is open. */
 function BrowserChrome({ vms }: ShellRootProps) {
   const { tabs, chrome, connection: c } = vms;
   const brand = <BrandMark vm={chrome.activity} />;
@@ -78,10 +83,12 @@ function BrowserChrome({ vms }: ShellRootProps) {
       />
       <TabCard vm={tabs.card} />
       <Toolbar vm={vms.toolbar} panel={vms.panel} shell={vms.shell} trailing={<ToolbarEnd vms={vms} />}>
+        <ShareChipButton vm={vms.toolbar.share} />
         <UpdatePill vm={c.updates} />
         <ControlBar vm={vms.control} />
       </Toolbar>
       <BookmarksBar vm={vms.toolbar.bookmarks} />
+      <FindBar vm={vms.toolbar.find} platform={vms.env.platform} />
     </>
   );
 }
@@ -137,10 +144,18 @@ function Dialogs({ vms }: ShellRootProps) {
     </>
   );
   const footer = <AppVersion vm={c.updates} />;
-  const models = { dialog: c.dialog, account: c.account, sync: c.sync, imports: c.imports, profile: c.profile };
+  const models = {
+    dialog: c.dialog,
+    account: c.account,
+    sync: c.sync,
+    imports: c.imports,
+    profile: c.profile,
+    setup: c.setup,
+  };
   return (
     <>
       <NotificationsCenter vm={vms.notifications} />
+      <ProfilesCard vm={vms.connection.profiles} account={vms.connection.account} />
       <ReconnectOverlay vm={c.reconnect} />
       <ShellDialog palette={c.palette} reconnect={c.reconnect} footer={footer} preferences={preferences} {...models} />
     </>
@@ -153,7 +168,7 @@ export function ShellRoot({ vms }: ShellRootProps) {
   useChromeRoot({ theme: vms.chrome.theme, activity: vms.chrome.activity, shell: vms.shell });
   return (
     <>
-      <SetupScreen vm={vms.connection.setup} checklist={vms.connection.checklist} />
+      <SetupScreen vm={vms.connection.setup} agents={vms.connection.agents} imports={vms.connection.imports} />
       <BrowserChrome vms={vms} />
       <PageBackdrop vm={vms.chrome.backdrop} />
       <StartPage vm={vms.start} />

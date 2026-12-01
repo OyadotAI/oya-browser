@@ -10,10 +10,11 @@ import { captureAll, type Capture, type CaptureDeps, type ProfileCapture } from 
 import { seedStorage, type StorageElectron } from './storage.ts';
 import { installedSources, type ListedSource } from './locate.ts';
 import { readLibrary } from './library-read.ts';
-import { FULL_DISK_ACCESS } from './safari.ts';
 import { askToSwitch } from './switch-prompt.ts';
+import { WaitingImport } from './access-prompt.ts';
 import { personaPartition } from '../app/persona.ts';
-import { MIRROR_ANSWER_TIMEOUT_MS, IMPORTS_KEPT, FULL_DISK_ACCESS_PANE, DEFAULT_PROFILE_NAME } from './constants.ts';
+import { MIRROR_ANSWER_TIMEOUT_MS, IMPORTS_KEPT, FULL_DISK_ACCESS, DEFAULT_PROFILE_NAME } from './constants.ts';
+import { reportError } from '../app/sentry.ts';
 
 /** What the mirror uses of the app: settings, the socket, the shell, and Electron. */
 type Deps = Pick<AppServices, 'config' | 'socket' | 'shell' | 'electron' | 'library'>;
@@ -104,6 +105,8 @@ export class Mirror {
   importOnConnect = false;
   /** Capture and server acknowledgment form one exclusive import operation. */
   private running = false;
+  /** The import kept waiting while the person allows Full Disk Access. */
+  private readonly access: WaitingImport;
 
   /** `ctx` is the app's services; `steps` replaces the capture and the storage seeding (tests). */
   constructor(
@@ -114,6 +117,7 @@ export class Mirror {
     this.capture = capture;
     this.seed = seed;
     this.readLibrary = read;
+    this.access = new WaitingImport(ctx, (sourceId) => this.run(sourceId));
   }
 
   /**
@@ -124,9 +128,9 @@ export class Mirror {
    * while pairing. OYA_MIRROR=1 turns the automatic run on.
    */
   maybeRun(): Promise<void> | undefined {
-    if (this.importOnConnect) {
+    if (this.importOnConnect || this.access.waiting()) {
       this.importOnConnect = false;
-      return this.reimport();
+      return this.access.resume() ?? this.reimport();
     }
     const { mirroredFrom, apiKey } = this.ctx.config.values;
     if (process.env.OYA_MIRROR !== '1' || mirroredFrom || !apiKey) return undefined;
@@ -135,12 +139,13 @@ export class Mirror {
 
   /** The browsers on this machine an import can read, the default one first. */
   sources(): ListedSource[] {
-    return installedSources();
+    return installedSources().filter((source) => process.platform !== 'win32' || source.id === 'firefox');
   }
 
   /** Imports `sourceId` (the default browser when omitted) from scratch; the device stays fixed server-side. */
   reimport(sourceId?: string): Promise<void> {
     this.ctx.config.merge({ mirroredFrom: '' });
+    this.access.clear();
     return this.run(sourceId);
   }
 
@@ -151,22 +156,25 @@ export class Mirror {
     this.running = true;
     this.notify({ started: true });
     const captured = await this.capture(this.ctx, sourceId).catch((e: unknown) => e);
-    if (captured instanceof Error) return this.refused(captured.message);
+    if (captured instanceof Error) return this.captureFailed(captured, sourceId);
     if (!captured) return this.done('none', { empty: true });
     this.send(captured as Capture);
   }
 
   /** Hands the capture to the server and waits, not for ever, for its answer. */
   private send(captured: Capture): void {
+    this.access.clear();
     this.pending = captured;
     this.ctx.socket.send(mirrorMessage(captured));
     this.answerTimer = setTimeout(() => this.failed(NO_ANSWER), MIRROR_ANSWER_TIMEOUT_MS);
   }
 
-  /** The capture failed: say why, and when macOS kept the files private, open the setting that allows them. */
-  private refused(error: string): void {
-    if (error === FULL_DISK_ACCESS) void this.ctx.electron.shell.openExternal(FULL_DISK_ACCESS_PANE);
-    this.failed(error);
+  /** Reading the source browser threw: report the real cause (a privacy refusal is expected, not a fault), then tell the person. */
+  private captureFailed(error: Error, sourceId?: string): void {
+    if (error.message !== FULL_DISK_ACCESS)
+      reportError(error, { area: 'import-logins', source: sourceId || 'default' });
+    if (error.message === FULL_DISK_ACCESS) void this.access.ask(sourceId).catch(() => {});
+    this.failed(error.message);
   }
 
   /** The import did not happen: say why, and leave it free to be tried again. */
@@ -252,6 +260,7 @@ export class Mirror {
     try {
       this.seed(this.ctx.electron, personaId, captured.userDataDir, profileDir);
     } catch (e) {
+      reportError(e, { area: 'import-storage', source: captured.source });
       (captured.warnings ??= []).push(`Site storage could not be copied: ${(e as Error).message}`);
     }
   }
@@ -265,6 +274,7 @@ export class Mirror {
   /** Marks the run finished so it does not repeat, and notifies the renderer. */
   private done(mirroredFrom: string, status: Status): void {
     this.running = false;
+    this.access.clear();
     this.ctx.config.merge({ mirroredFrom });
     this.ctx.config.save();
     this.notify({ done: true, ...status });

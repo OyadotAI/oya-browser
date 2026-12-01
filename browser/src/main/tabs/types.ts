@@ -5,6 +5,7 @@
  */
 import type { BrowserWindow } from 'electron';
 import type { PageView } from '../cdp/cdp.ts';
+import type { TabTranslation } from '../../shared/ipc.ts';
 
 /** Where a tab's protection stands: still being set up, done, or given up on (nothing loads then). */
 export type ProtectionState = 'pending' | 'protected' | 'failed';
@@ -42,7 +43,7 @@ export interface Tab {
   /** Whether it is on the Oya start page (the shell draws it, no view is shown). */
   home?: boolean;
   /** Local collection drawn by the shell, never inside the website view. */
-  collection?: 'bookmarks' | 'history';
+  collection?: import('../../shared/library.ts').LibraryKind;
   /** Profile that opened the private collection. */
   libraryPartition?: string;
   /** The real window, for a popup the page opened. */
@@ -59,6 +60,10 @@ export interface Tab {
   navigationPending?: boolean;
   /** Why its page failed, shown on the tab; null when it did not. */
   loadError?: string | null;
+  /** The person's Reload just ended its renderer to recover it: the page reloads when that renderer is reported gone, with no crash message. */
+  recovering?: boolean;
+  /** A person's Reload is asking the page whether it still answers: a second click waits for that. */
+  probing?: boolean;
   /** Its icon as a data: URL, or null. */
   favicon?: string | null;
   /** The icon address last asked for. */
@@ -69,8 +74,38 @@ export interface Tab {
   blankCommitted?: boolean;
   /** The tab that opened it, so a test run's tabs close with it. */
   openerId?: number;
+  /**
+   * Electron made this page for the page's own named `window.open` and is already
+   * loading it: protection must not blank it, nothing loads it again, and the
+   * page that opened it may close it.
+   */
+  openedByPage?: boolean;
   /** Pinned to the strip's leading block: drawn as its icon, spared by bulk closes, restored pinned. */
   pinned?: boolean;
+  /** What the address bar's translate chip shows for this page; main/translate owns it. */
+  translation?: TabTranslation;
+  /** The page's declared language tag, '' when it declared none (main/translate). */
+  pageLang?: string;
+  /** What this tab keeps translating on its own after the person said yes once; never saved. */
+  translateKeep?: TranslateKeep;
+}
+
+/**
+ * Keep-translating, as one click starts it: later pages in the same language on the
+ * same site, not the one just translated (a reload is not consent), at most
+ * TRANSLATE_KEEP_PAGES of them.
+ */
+export interface TranslateKeep {
+  /** The OS language explicitly approved for this continuation. */
+  target: string;
+  /** The primary language it translates from. */
+  lang: string;
+  /** The site the person clicked on. */
+  origin: string;
+  /** The last page translated, so reloading it does not translate (and bill) again. */
+  url: string;
+  /** Pages translated on their own since the click. */
+  pages: number;
 }
 
 /** What a collaborator tells when a tab changed: the strip is sent again. */

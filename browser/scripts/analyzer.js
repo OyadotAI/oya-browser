@@ -3,18 +3,24 @@
  * but callable directly as analyzePage() without chrome.runtime messaging.
  */
 
+/* global __OYA_ANALYZER_SEMANTICS_ONLY__ */
 (function () {
   'use strict';
 
-  if (window.__acAnalyzerLoaded) return;
-  window.__acAnalyzerLoaded = true;
+  const semanticsOnly = typeof __OYA_ANALYZER_SEMANTICS_ONLY__ !== 'undefined' && __OYA_ANALYZER_SEMANTICS_ONLY__;
+  if (semanticsOnly && window.__acDiagnosticSemantics) return;
+  if (!semanticsOnly) {
+    if (window.__acAnalyzerLoaded) return;
+    window.__acAnalyzerLoaded = true;
+  }
 
   // Attribute used to tag indexed elements. The loader substitutes a random
   // name per document: a constant blooming across the DOM is visible to any
   // MutationObserver and identifies the product.
   const ATTR = '__OYA_ATTR__';
 
-  // The most block rows an analysis hands over.
+  // The rows kept past the cap are the ones nearest the screen, not the first ones.
+  // capOrder must mirror keepOrder in browser/src/page/render/cut.ts (pinned by tests/unit/scripts/analyzer-cut-parity.test.ts).
   const MAX_BLOCKS = 5000;
 
   // Text of a clickable card (a link wrapping title, price, rating) shown under
@@ -38,6 +44,11 @@
   const MODAL_SELECTOR = '[aria-modal="true"], .artdeco-modal__content, [data-testid="sheetDialog"]';
   const MODAL_MIN_SHARE = 0.5;
 
+  // The whole box a dialog is drawn in. A match that is only the dialog's body
+  // (LinkedIn's .artdeco-modal__content) widens to the nearest of these, so the
+  // header and the footer with Save and Cancel are read with it.
+  const DIALOG_BOX_SELECTOR = '[role="dialog"], [role="alertdialog"], dialog, [aria-modal="true"], .artdeco-modal';
+
   // A panel that scrolls its own content (Gmail, Slack, a chat list) is reported
   // when it covers this share of the viewport and has this much more to scroll.
   const PANEL_MIN_SHARE = 0.25;
@@ -46,6 +57,12 @@
   // A fixed strip across the top no taller than this share of the viewport is a
   // sticky header, not an overlay: clicks scroll their target clear of it.
   const HEADER_MAX_SHARE = 0.25;
+
+  // A header or sidebar fixed to the viewport shows at every scroll position, so it must not anchor the cut; a full-screen app shell holds the real content, so it still counts.
+  const PINNED_MAX_SHARE = 0.5;
+
+  // A sticky box is stuck when its edge sits at its sticky offset; 1px absorbs subpixel rounding in the layout.
+  const STICKY_EDGE_PX = 1;
 
   const COLORS = {
     link: '#22c55e',
@@ -144,7 +161,10 @@
   let elementMap = [];
   const elementRefs = new Map(); // id → DOM node (survives React re-renders)
 
-  window.analyzePage = function (options = {}) {
+  /** The last analysis's elements, unchanged, so the shield can outline them again without renumbering ids an agent holds; null before any. */
+  if (!semanticsOnly) window.__acLastElements = () => (elementMap.length ? { ok: true, data: { elements: elementMap } } : null);
+
+  if (!semanticsOnly) window.analyzePage = function (options = {}) {
     // Bypass ClientRects noise from fingerprint spoofing during analysis
     // Runs in an isolated world, so the page's patched getBoundingClientRect
     // does not apply here and measurements are already unnoised.
@@ -155,6 +175,13 @@
     } finally {
       analyzing = false;
       analysisTextMatches = null;
+      // The caches hold DOM nodes; a finished analysis must not keep detached pages alive.
+      pinnedCache.clear();
+      clipCache.clear();
+      pageBoxCache.clear();
+      frameOffsetCache.clear();
+      rootChain.clear();
+      analysisRoot = null;
     }
   };
 
@@ -184,7 +211,7 @@
         const rect = m.getBoundingClientRect();
         // Must be visible: has size and is not display:none/visibility:hidden
         if (rect.width > 0 && rect.height > 0 && !isHardHidden(m) && isShownOnTop(m, rect) && isModal(m, rect)) {
-          activeModal = m;
+          activeModal = wholeDialog(m);
           break;
         }
       }
@@ -194,6 +221,8 @@
     }
 
     if (!root) return { ok: false, error: `Root not found: ${options.selector}` };
+    for (let n = root; n; n = ancestorOf(n)) rootChain.add(n);
+    analysisRoot = root;
 
     const vw = window.innerWidth,
       vh = window.innerHeight;
@@ -211,22 +240,26 @@
 
     blocks = [];
     buffer = '';
+    textFirst = null;
+    textLast = null;
+    pinnedCache = new Map();
+    clipCache = new Map();
+    opacityCache = new Map();
     const top = { region: '' };
     walk(root, top);
     flush(top);
 
+    const onScreenIds = new Set();
     for (const el of elementMap) {
       const ref = elementRefs.get(el.id);
-      const dom = ref?.isConnected ? ref : queryShadow(el.selector);
+      const found = ref?.isConnected ? ref : queryShadow(el.selector);
+      // A styled toggle hides its real input and draws its label: the label is where it is seen and clicked.
+      const dom = found && shownToggleLabel(found);
       if (dom) {
         const rect = dom.getBoundingClientRect();
-        const off = getIframeOffset(dom);
-        const top = rect.top + off.y,
-          bottom = rect.bottom + off.y;
-        const left = rect.left + off.x,
-          right = rect.right + off.x;
-        el.visible = bottom > 0 && top < vh && right > 0 && left < vw && rect.width > 0 && rect.height > 0;
-        if (el.visible && isCovered(dom, rect)) {
+        el.visible = inViewport(rect, getIframeOffset(dom)) && !transparentAncestor(dom);
+        if (el.visible && !pinnedAt(dom) && rectOnScreen(rect, dom)) onScreenIds.add(el.id);
+        if (el.visible && isCovered(dom)) {
           el.covered = true;
           el.state = el.state ? el.state + ' covered' : 'covered';
         }
@@ -243,11 +276,14 @@
     const visibleCount = elementMap.filter((e) => e.visible).length;
     const coveredCount = elementMap.filter((e) => e.covered).length;
     // Element rows' state, now that where each element is (on screen, covered) is known.
-    for (const row of blocks)
+    for (const [index, row] of blocks.entries()) {
+      row.index = index;
       if (row.entry) {
         row.state = stateWords(row.entry);
+        if (onScreenIds.has(row.id)) row.screen = true;
         delete row.entry;
       }
+    }
     const panel = scrollPanel(vw, vh);
     const facts = {
       url: location.href,
@@ -258,17 +294,14 @@
         ? `${Math.round((panel.scrollTop / (panel.scrollHeight - panel.clientHeight)) * 100)}% (${Math.round(panel.scrollTop)}px of ${panel.scrollHeight}px); the content scrolls inside a panel`
         : '',
       elements: `${elementMap.length} total, ${visibleCount} visible`,
-      modal: activeModal
-        ? `${activeModal.getAttribute('aria-label') || activeModal.getAttribute('aria-labelledby') || 'unnamed'} (only this dialog was read)`
-        : '',
-      covered: coveredCount
-        ? `${coveredCount} visible elements are behind something drawn over them (close it first)`
-        : '',
+      modal: activeModal ? `${ariaName(activeModal) || 'unnamed'} (only this dialog was read)` : '',
+      covered: coveredCount ? `${coveredCount} visible elements could not be reached at any sampled point` : '',
       focused: focusedId || '',
     };
+    const { rows, anchored } = capRows(blocks);
     const truncated = blocks.length > MAX_BLOCKS;
     if (truncated)
-      facts.truncated = `showing ${MAX_BLOCKS} of ${blocks.length} blocks; scroll and analyze again for the rest`;
+      facts.truncated = `showing ${rows.length} of ${blocks.length} blocks ${anchored ? 'around what is on screen' : 'from the top'}; scroll and analyze again for the rest`;
 
     if (options.highlight === true) addHighlights();
 
@@ -282,33 +315,134 @@
         focusedElement: focusedId,
         modal: activeModal ? activeModal.getAttribute('aria-label') || true : null,
         truncated,
+        totalBlocks: blocks.length,
         facts,
-        blocks: blocks.slice(0, MAX_BLOCKS),
+        blocks: rows,
         elements: elementMap,
       },
     };
+  }
+
+  /** Per row: how many rows it is from the nearest on-screen row, and whether that row is above it. */
+  function screenDistances(shown) {
+    const gaps = (flags) => {
+      let last = -Infinity;
+      return flags.map((flag, i) => {
+        if (flag) last = i;
+        return i - last;
+      });
+    };
+    const above = gaps(shown);
+    const below = gaps([...shown].reverse()).reverse();
+    return {
+      dist: above.map((gap, i) => Math.min(gap, below[i])),
+      belowAnchor: above.map((gap, i) => gap <= below[i]),
+    };
+  }
+
+  /**
+   * The order the cap keeps rows in, as positions: nearest the screen first, a tie going to
+   * the row below its anchor, then the lower index. Nothing on screen: reading order, the top.
+   */
+  function capOrder(rows) {
+    const shown = rows.map((row) => row.screen === true);
+    if (!shown.includes(true)) return rows.map((_, i) => i);
+    const { dist, belowAnchor } = screenDistances(shown);
+    return rows
+      .map((_, i) => i)
+      .sort((a, b) => dist[a] - dist[b] || Number(belowAnchor[b]) - Number(belowAnchor[a]) || a - b);
+  }
+
+  /** The block rows the cap keeps, in reading order, and whether anything on screen anchored it. */
+  function capRows(rows) {
+    const anchored = rows.some((row) => row.screen === true);
+    if (rows.length <= MAX_BLOCKS) return { rows, anchored };
+    const kept = capOrder(rows)
+      .slice(0, MAX_BLOCKS)
+      .sort((a, b) => a - b);
+    return { rows: kept.map((i) => rows[i]), anchored };
   }
 
   /**
    * Whether something else is drawn over the element's centre, such as a cookie
    * banner or an overlay. A click there lands on that instead.
    */
-  function isCovered(dom, rect) {
-    let x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+  function isCovered(dom) {
+    const win = dom.ownerDocument.defaultView;
+    const onScreen = [...dom.getClientRects()].some(
+      (r) =>
+        r.width !== 0 &&
+        r.height !== 0 &&
+        r.right > 0 &&
+        r.bottom > 0 &&
+        r.left < win.innerWidth &&
+        r.top < win.innerHeight,
+    );
+    return onScreen && reachablePoint(dom) === null;
+  }
+
+  /** A zero-size checkbox or radio is seen through its label; any other element is itself. */
+  function shownToggleLabel(dom) {
+    if (dom.tagName !== 'INPUT' || !/^(checkbox|radio)$/.test(dom.type)) return dom;
+    const r = dom.getBoundingClientRect();
+    if (r.width && r.height) return dom;
+    const label = [...(dom.labels || [])].find((l) => l.getBoundingClientRect().width > 0);
+    return label || dom;
+  }
+
+  /** Whether a parent is fully transparent (a banner faded out): nothing inside it can be seen. The element's own opacity is not counted, since transparent file and toggle inputs sit over what they draw. */
+  function transparentAncestor(dom) {
+    for (let n = dom.parentElement || dom.getRootNode()?.host; n; n = n.parentElement || n.getRootNode()?.host) {
+      if (!opacityCache.has(n)) opacityCache.set(n, getComputedStyle(n).opacity === '0');
+      if (opacityCache.get(n)) return true;
+    }
+    return false;
+  }
+
+  /** Whether `hit` is `target` itself, inside it, or its own label (a floating label over a field focuses that field). */
+  function hitReaches(hit, target) {
+    if (hit === target || target.contains(hit)) return true;
+    const label = hit.closest?.('label');
+    return !!label && label.control === target;
+  }
+
+  /** A reachable client-rect centre, clipped to its own viewport and checked through every frame. */
+  function reachablePoint(dom) {
+    const win = dom.ownerDocument.defaultView;
+    for (const rect of dom.getClientRects()) {
+      const left = Math.max(0, rect.left),
+        top = Math.max(0, rect.top);
+      const right = Math.min(win.innerWidth, rect.right),
+        bottom = Math.min(win.innerHeight, rect.bottom);
+      if (right <= left || bottom <= top) continue;
+      const point = { x: (left + right) / 2, y: (top + bottom) / 2 };
+      const reached = pointReaches(dom, point.x, point.y);
+      if (reached) return reached;
+    }
+    return null;
+  }
+
+  /** Descendants count as the target; ancestors, gaps and sticky headers do not bypass overlays. */
+  function pointReaches(dom, x, y) {
     for (let target = dom; target;) {
       const root = target.getRootNode();
       const hit = root.elementFromPoint?.(x, y);
-      if (hit && hit !== target && !target.contains(hit) && !hit.contains(target) && !isStickyHeader(hit)) return true;
-      if (root.host) { target = root.host; continue; }
+      if (!hit || !hitReaches(hit, target)) return null;
+      if (root.host) {
+        target = root.host;
+        continue;
+      }
+      if (target.ownerDocument === document) return { x, y };
       const frame = target.ownerDocument.defaultView?.frameElement;
-      if (!frame) return false;
+      if (!frame) return null;
       const r = frame.getBoundingClientRect();
       x = r.left + (x + frame.clientLeft) * (frame.offsetWidth ? r.width / frame.offsetWidth : 1);
       y = r.top + (y + frame.clientTop) * (frame.offsetHeight ? r.height / frame.offsetHeight : 1);
       target = frame;
     }
-    return false;
+    return null;
   }
+  if (!semanticsOnly) window.__acReachablePoint = reachablePoint;
 
   /** Whether an element sits in a fixed or sticky strip across the top of the viewport. */
   function isStickyHeader(el) {
@@ -337,6 +471,18 @@
       return false;
     const hit = document.elementFromPoint(x, y);
     return !!hit && (m.contains(hit) || hit.contains(m));
+  }
+
+  /**
+   * The dialog a matched modal belongs to. Matches are walked from the end of the
+   * document, so a dialog's body is found before the dialog around it; reading only
+   * the body hid its footer, and an agent could select an option but never Save it.
+   * A match that is itself a dialog is kept, so a dialog stacked inside another is
+   * not widened to the one beneath it.
+   */
+  function wholeDialog(m) {
+    if (m.matches(DIALOG_BOX_SELECTOR)) return m;
+    return (m.parentElement && m.parentElement.closest(DIALOG_BOX_SELECTOR)) || m;
   }
 
   /** Whether an open dialog blocks the rest of the page, so reading only it is right. */
@@ -390,14 +536,189 @@
 
   let blocks = []; // rows so far, in reading order
   let buffer = ''; // inline text not yet in a row
+  let textFirst = null; // first and last text node in the buffer: a text row's box spans them
+  let textLast = null;
+  let pinnedCache = new Map(); // per analysis: whether an element sits in a pinned box
+  let clipCache = new Map(); // per analysis: the ancestor boxes that clip an element's content
+  let opacityCache = new Map(); // per analysis: whether each ancestor is fully transparent
+  const pageBoxCache = new Map(); // per analysis: a clipping box in top-level page coordinates
+  const frameOffsetCache = new Map(); // per analysis: an element's offset within the top-level page
+  const rootChain = new Set(); // the analysis root and its ancestors: they never pin the rows inside
+  let analysisRoot = null; // the element the analysis reads; its own overflow clips its rows
 
   /** Ends the text gathered so far as one row of the context's kind (dropped where the context is muted). */
   function flush(ctx) {
     const text = buffer.replace(/\s+/g, ' ').trim();
+    const first = textFirst;
+    const last = textLast;
     buffer = '';
+    textFirst = null;
+    textLast = null;
     // Punctuation left between inline links ("," ", and") says nothing on its own.
-    if (text && !ctx.mute && /[\p{L}\p{N}]/u.test(text))
-      blocks.push({ region: ctx.region, kind: ctx.kind || 'text', text });
+    if (!text || ctx.mute || !/[\p{L}\p{N}]/u.test(text)) return;
+    const row = { region: ctx.region, kind: ctx.kind || 'text', text };
+    if (spanOnScreen(first, last)) row.screen = true;
+    blocks.push(row);
+  }
+
+  /** Whether a box meets the viewport and has size, once the offset of the frame it sits in is added. */
+  function inViewport(rect, off) {
+    const top = rect.top + off.y,
+      bottom = rect.bottom + off.y;
+    const left = rect.left + off.x,
+      right = rect.right + off.x;
+    return (
+      bottom > 0 &&
+      top < window.innerHeight &&
+      right > 0 &&
+      left < window.innerWidth &&
+      rect.width > 0 &&
+      rect.height > 0
+    );
+  }
+
+  /** A rect moved by a frame offset: the same box in top-level page coordinates. */
+  const shifted = (rect, off) => ({
+    top: rect.top + off.y,
+    bottom: rect.bottom + off.y,
+    left: rect.left + off.x,
+    right: rect.right + off.x,
+  });
+
+  /** Whether two boxes, both in top-level page coordinates, overlap. */
+  const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+  /**
+   * Whether a rect is on screen: it meets the viewport, and every box that clips its element (a scrolling
+   * panel above it, up to the page) also holds it. A panel shows only its own box, however far its text runs.
+   */
+  function rectOnScreen(rect, el) {
+    const off = frameOffset(el);
+    const box = shifted(rect, off);
+    return inViewport(rect, off) && clippersOf(el).every((clip) => overlaps(box, pageBox(clip)));
+  }
+
+  /** An element's offset within the top-level page, read once per analysis. */
+  function frameOffset(el) {
+    if (!frameOffsetCache.has(el)) frameOffsetCache.set(el, getIframeOffset(el));
+    return frameOffsetCache.get(el);
+  }
+
+  /** An element's box in top-level page coordinates, read once per analysis. */
+  function pageBox(el) {
+    if (!pageBoxCache.has(el)) pageBoxCache.set(el, shifted(el.getBoundingClientRect(), frameOffset(el)));
+    return pageBoxCache.get(el);
+  }
+
+  /** Whether any client rect of a range is on screen, as seen from the element it sits in. */
+  function rangeOnScreen(range, el) {
+    return [...range.getClientRects()].some((rect) => rectOnScreen(rect, el));
+  }
+
+  /** The offset a range ends at inside a node: after its text, or after its last child for an element. */
+  const endOffset = (node) => (node.nodeType === Node.TEXT_NODE ? node.length : node.childNodes.length);
+
+  /** The two nodes in document order: a span's start comes first even when the slot shows its end first. */
+  const inDocumentOrder = (first, last) =>
+    first.compareDocumentPosition(last) & Node.DOCUMENT_POSITION_FOLLOWING ? [first, last] : [last, first];
+
+  /**
+   * Whether the text from one node to another is on screen, and no pinned box holds it. Within one root the
+   * rects of the whole span count; a range across roots (document text, then shadow text) collapses to a point,
+   * so each end is checked alone.
+   */
+  function spanOnScreen(first, last) {
+    if (!first) return false;
+    const [start, end] = inDocumentOrder(first, last);
+    const range = start.ownerDocument.createRange();
+    if (start.getRootNode() !== end.getRootNode())
+      return [start, end].some((node) => {
+        range.selectNodeContents(node);
+        return textOnScreen(range, node.parentElement);
+      });
+    range.setStart(start, 0);
+    range.setEnd(end, endOffset(end));
+    return textOnScreen(range, start.parentElement);
+  }
+
+  /** Whether a range's text is on screen as seen from its holder: the holder is not pinned, and a rect of the text passes. */
+  function textOnScreen(range, holder) {
+    return !!holder && !pinnedAt(holder) && rangeOnScreen(range, holder);
+  }
+
+  /** Adds a row whose box is its node's (a code block, an image, a card, a frame): on screen when that box is. */
+  function nodeRow(row, node) {
+    if (rectOnScreen(node.getBoundingClientRect(), node) && !pinnedAt(node)) row.screen = true;
+    blocks.push(row);
+  }
+
+  /**
+   * Whether an element sits in a fixed or sticky box that covers less than PINNED_MAX_SHARE of the
+   * viewport, itself or through an ancestor. Memoized per analysis: a page has far more rows than boxes.
+   */
+  function pinnedAt(el) {
+    if (!el) return false;
+    if (!pinnedCache.has(el)) {
+      const own = !rootChain.has(el) && isPinnedBox(el);
+      pinnedCache.set(el, own || pinnedAt(ancestorOf(el)));
+    }
+    return pinnedCache.get(el);
+  }
+
+  /** Whether a box is pinned over the page: a small fixed box, or a small sticky box that is stuck now. */
+  function isPinnedBox(el) {
+    const style = window.getComputedStyle(el);
+    if (style.position === 'fixed') return isSmallBox(el);
+    return style.position === 'sticky' && isSmallBox(el) && isStuck(el, style);
+  }
+
+  // Sticky offsets are compared with the viewport, not a scrolling ancestor; upgrade when a sticky box inside a panel shows up as wrongly pinned.
+  /** Whether a sticky box sits at the edge it sticks to: its top at its top offset, or its bottom at its bottom offset. */
+  function isStuck(el, style) {
+    const box = el.getBoundingClientRect();
+    const top = style.top !== 'auto' && Math.abs(box.top - parseFloat(style.top)) <= STICKY_EDGE_PX;
+    const bottom =
+      style.bottom !== 'auto' &&
+      Math.abs(box.bottom - (window.innerHeight - parseFloat(style.bottom))) <= STICKY_EDGE_PX;
+    return top || bottom;
+  }
+
+  /** The element one level up: the parent, else the shadow host, else the frame element that holds the document. */
+  // The climb also leaves a frame's document, so a fixed chat frame is pinned and its text clipped.
+  // A shadow root's top element and a frame's top element have no parent element in their own tree.
+  function ancestorOf(el) {
+    return el.parentElement || el.getRootNode().host || el.ownerDocument.defaultView?.frameElement || null;
+  }
+
+  /**
+   * The boxes that clip an element's content: each ancestor up the page, itself included, whose overflow is
+   * not visible. Memoized per analysis; a box is read only when a rect is checked against it.
+   */
+  function clippersOf(el) {
+    if (!el) return [];
+    if (!clipCache.has(el)) {
+      const { overflowX, overflowY } = window.getComputedStyle(el);
+      // CSS passes html's and body's overflow to the viewport, so their boxes do not clip the page's rows.
+      const pageRoot = el === document.body || el === document.documentElement;
+      const clips = overflowX !== 'visible' || overflowY !== 'visible';
+      // The analysis root's own panel clips its rows; the ancestors above it do not.
+      const above = rootChain.has(el) && el !== analysisRoot;
+      const own = clips && !pageRoot && !above ? [el] : [];
+      clipCache.set(el, own.concat(clippersOf(ancestorOf(el))));
+    }
+    return clipCache.get(el);
+  }
+
+  /** Whether an element's box covers less than PINNED_MAX_SHARE of the viewport. */
+  function isSmallBox(el) {
+    const box = el.getBoundingClientRect();
+    return box.width * box.height < window.innerWidth * window.innerHeight * PINNED_MAX_SHARE;
+  }
+
+  /** Records a node in the buffer's span: a row's box runs from its first tracked node to its last. */
+  function trackSpan(node) {
+    textFirst = textFirst || node;
+    textLast = node;
   }
 
   /** Whether an element is left out: not content, hidden, the analyzer's own overlay, or aria-hidden and unseen. */
@@ -433,6 +754,7 @@
   function walk(node, ctx) {
     if (node.nodeType === Node.TEXT_NODE) {
       buffer += node.textContent;
+      if (node.textContent.trim()) trackSpan(node);
       return;
     }
     if (node.nodeType !== Node.ELEMENT_NODE || skipped(node)) return;
@@ -470,7 +792,7 @@
       flush(ctx);
       // innerText keeps the lines a <br> or a block inside the <pre> makes; textContent runs them together.
       const text = (node.innerText || node.textContent).trim();
-      if (text) blocks.push({ region: ctx.region, kind: 'code', text });
+      if (text) nodeRow({ region: ctx.region, kind: 'code', text }, node);
       return true;
     },
     IMG: (node, ctx) => {
@@ -478,7 +800,7 @@
       const alt = (node.getAttribute('alt') || '').trim();
       if (alt) {
         flush(ctx);
-        blocks.push({ region: ctx.region, kind: 'image', text: alt });
+        nodeRow({ region: ctx.region, kind: 'image', text: alt }, node);
       }
       return true;
     },
@@ -495,6 +817,7 @@
       return true;
     },
     TIME: (node) => {
+      trackSpan(node);
       buffer += ' ' + (node.getAttribute('datetime') || node.getAttribute('title') || node.textContent.trim()) + ' ';
       return true;
     },
@@ -518,7 +841,7 @@
       else for (const c of doc.body.childNodes) walk(c, inner);
       flush(inner);
     } else if (node.src) {
-      blocks.push({ region: ctx.region, kind: 'iframe', target: node.src.slice(0, 120) });
+      nodeRow({ region: ctx.region, kind: 'iframe', target: node.src.slice(0, 120) }, node);
     }
     return true;
   }
@@ -540,7 +863,8 @@
         // Headers remain addressable even when a library installs listeners with
         // addEventListener, which an isolated analyzer cannot introspect. A
         // semantic header target does not claim that a plain header is a button.
-        const type = getInteractiveType(cell) ||
+        const type =
+          getInteractiveType(cell) ||
           (cell.tagName === 'TH' ? (cell.getAttribute('scope') === 'row' ? 'rowheader' : 'columnheader') : null);
         if (type && !hasInteractiveChild(cell)) addElement(cell, type, row);
         else for (const c of childrenOf(cell)) walk(c, row);
@@ -648,11 +972,14 @@
       .filter(Boolean);
     const full = lines.join(' ');
     if (full.length <= label.length || label.includes(full)) return;
-    blocks.push({
-      region: ctx.region,
-      kind: 'text',
-      text: full.slice(0, MAX_WRAPPED_TEXT) + (full.length > MAX_WRAPPED_TEXT ? '…' : ''),
-    });
+    nodeRow(
+      {
+        region: ctx.region,
+        kind: 'text',
+        text: full.slice(0, MAX_WRAPPED_TEXT) + (full.length > MAX_WRAPPED_TEXT ? '…' : ''),
+      },
+      node,
+    );
   }
 
   /** An element row's state words: what the page says about it now, its expected format, and where it is. */
@@ -1138,18 +1465,27 @@
     return `: ${shown}${texts.length > 8 ? ' | …' : ''}`;
   }
 
-  function getLabel(node, type) {
+  /**
+   * The name an element is given for assistive tech: aria-label, else the text of
+   * what aria-labelledby points at. The raw labelledby value is an id
+   * ("ember123-header") and names nothing, so it is never returned.
+   */
+  function ariaName(node) {
     const aria = node.getAttribute('aria-label');
     if (aria) return aria.trim().slice(0, 80);
-    // aria-labelledby
     const labelledBy = node.getAttribute('aria-labelledby');
-    if (labelledBy) {
-      const parts = labelledBy
-        .split(/\s+/)
-        .map((id) => (node.ownerDocument || document).getElementById(id)?.textContent?.replace(/\s+/g, ' ').trim())
-        .filter(Boolean);
-      if (parts.length) return parts.join(' ').slice(0, 80);
-    }
+    if (!labelledBy) return '';
+    return labelledBy
+      .split(/\s+/)
+      .map((id) => (node.ownerDocument || document).getElementById(id)?.textContent?.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join(' ')
+      .slice(0, 80);
+  }
+
+  function getLabel(node, type) {
+    const named = ariaName(node);
+    if (named) return named;
     if (node.id && ['input', 'checkbox', 'radio', 'select', 'textarea'].includes(type)) {
       // The field's own document: a label inside an iframe is not in the top one.
       const l = (node.ownerDocument || document).querySelector(`label[for="${CSS.escape(node.id)}"]`);
@@ -1350,6 +1686,21 @@
     return { x, y };
   }
   // Action targeting uses the same ancestry calculation as analysis and highlights.
+  // Diagnostics reuse semantics in an isolated world, before any canonical IDs, observers or recorder wiring.
+  if (semanticsOnly) {
+    Object.defineProperty(window, '__acDiagnosticSemantics', { value: Object.freeze({
+      type: getInteractiveType, name: getLabel, control: node => hiddenControl(node) || node,
+      checked: isChecked, choice: choiceOf, state: ariaState, facts: fieldEntry,
+      begin: () => { analyzing = true; analysisTextMatches = null; },
+      finish: () => {
+        analyzing = false; analysisTextMatches = null;
+        pinnedCache.clear(); clipCache.clear(); pageBoxCache.clear(); frameOffsetCache.clear();
+        rootChain.clear(); analysisRoot = null;
+      },
+    }), configurable: false, writable: false });
+    return;
+  }
+
   window.__acFrameOffset = getIframeOffset;
 
   function queryShadow(selector, root = document) {
@@ -1507,6 +1858,19 @@
     });
   }
 
+  /** Hide only inspection decorations; element ids stay valid for the next native action. */
+  window.__acHideHighlights = function () {
+    const hide = (doc) => {
+      doc.getElementById('ac-labels')?.remove();
+      doc.getElementById('ac-highlight-style')?.remove();
+      for (const frame of doc.querySelectorAll('iframe')) {
+        try {
+          if (frame.contentDocument) hide(frame.contentDocument);
+        } catch {}
+      }
+    };
+    hide(document);
+  };
   window.__acCleanup = cleanup;
 
   // ─── Live DOM Observer ───

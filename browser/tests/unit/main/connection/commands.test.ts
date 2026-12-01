@@ -26,6 +26,22 @@ describe('CommandRunner', () => {
   /** The cmd_result for command `id`. */
   const resultOf = (id) => ctx.socket.ofType('cmd_result').filter((m) => m.id === id);
 
+  it('runs a page command only once the tab’s translation has been undone', async () => {
+    ctx.tabs.createTab('https://a.test/');
+    let restore!: () => void;
+    const order: string[] = [];
+    ctx.translation = {
+      released: () => new Promise<void>((resolve) => (restore = () => (order.push('restored'), resolve()))),
+    };
+    ctx.actions.runPageAction = async (id) => (order.push('ran'), ctx.commands.sendResult(id, true, {}));
+    const running = ctx.commands.handleCommand({ id: 't1', action: 'click' });
+    await flush();
+    assert.deepEqual(order, []);
+    restore();
+    await running;
+    assert.deepEqual(order, ['restored', 'ran']);
+  });
+
   it('says the browser is not ready outside browsing mode', async () => {
     ctx.shell.browsingMode = false;
     await ctx.commands.handleCommand({ id: 'c1', action: 'click' });
@@ -223,6 +239,20 @@ describe('CommandRunner', () => {
     await flush();
     assert.equal(resultOf('d').length, 1);
     await ctx.dialogs.answer(true);
+  });
+
+  it('lets handle_dialog and dialog-safe commands run while a confirm dialog is already held', async () => {
+    const page = new FakeWebContents();
+    ctx.dialogs.watch(page);
+    ctx.tabs.createTab('https://a.test/');
+    page.nativeDialog('confirm', 'Proceed?');
+    await ctx.commands.handleCommand({ id: 'blocked', action: 'click' });
+    assert.match(resultOf('blocked')[0].error, /A JavaScript confirm dialog is open: "Proceed\?"/);
+    await ctx.commands.handleCommand({ id: 'tabs', action: 'list_tabs' });
+    assert.equal(resultOf('tabs')[0].ok, true);
+    await ctx.commands.handleCommand({ id: 'ans', action: 'handle_dialog', params: { accept: true } });
+    assert.deepEqual(resultOf('ans')[0].data, { type: 'confirm', message: 'Proceed?', accepted: true });
+    assert.equal(ctx.dialogs.current(), null);
   });
 
   it('attaches a dialog that fired during a command to its result', async () => {

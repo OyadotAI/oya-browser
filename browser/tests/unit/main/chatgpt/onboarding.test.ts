@@ -32,6 +32,54 @@ function setup(apiKey = '', email = 'me@x.test') {
 
 afterEach(() => mock.restoreAll());
 
+it('canceled signup cannot save a late key or configure a model', async () => {
+  const { onboarding, signUp, values } = setup();
+  const answer = Promise.withResolvers<any>();
+  signUp.mock.mockImplementation(() => answer.promise);
+  const fetched = mock.method(globalThis, 'fetch', async () => new Response('{}'));
+  const pending = onboarding.connect({ importLogins: false });
+  await new Promise((resolve) => setImmediate(resolve));
+  onboarding.cancel();
+  answer.resolve({ apiKey: 'late-key', claimUrl: '' });
+  await assert.rejects(pending);
+  assert.equal(values.apiKey, '');
+  assert.equal(fetched.mock.callCount(), 0);
+});
+it('a workspace change during signup cannot overwrite the newer destination', async () => {
+  const { onboarding, signUp, values } = setup();
+  const answer = Promise.withResolvers<any>();
+  signUp.mock.mockImplementation(() => answer.promise);
+  const pending = onboarding.connect({ importLogins: false });
+  await new Promise((resolve) => setImmediate(resolve));
+  Object.assign(values, { serverUrl: 'wss://new.test/ws', apiKey: 'new-workspace' });
+  answer.resolve({ apiKey: 'old-workspace', claimUrl: '' });
+  await assert.rejects(pending, /workspace changed/);
+  assert.equal(values.apiKey, 'new-workspace');
+});
+it('retry after cancellation of a first model write connects the already-minted key', async () => {
+  const { onboarding, socket } = setup();
+  socket.ready = false;
+  const response = Promise.withResolvers<Response>();
+  const fetched = mock.method(globalThis, 'fetch', () => response.promise);
+  const first = onboarding.connect({ importLogins: false });
+  await new Promise((resolve) => setImmediate(resolve));
+  onboarding.cancel();
+  response.resolve(new Response('{}'));
+  await assert.rejects(first);
+  fetched.mock.mockImplementation(async () => new Response('{}'));
+  await onboarding.connect({ importLogins: false });
+  assert.equal(socket.connected, 1);
+});
+it('saved credentials alone do not report a connected browser', () => {
+  const { onboarding, socket } = setup('stored');
+  socket.ready = false;
+  onboarding.begin();
+  assert.equal(onboarding.active, true);
+  assert.equal(onboarding.status().connected, false);
+  onboarding.reset();
+  assert.equal(onboarding.active, false);
+});
+
 it('makes a key from the ChatGPT email, puts the model on this desktop, and connects importing the logins', async () => {
   const posts: any[] = [];
   mock.method(
@@ -41,7 +89,7 @@ it('makes a key from the ChatGPT email, puts the model on this desktop, and conn
   );
   const { onboarding, values, socket, mirror, signUp } = setup();
   await onboarding.connect({ importLogins: true });
-  assert.deepEqual(signUp.mock.calls[0].arguments, ['wss://oya.test/ws', 'me@x.test']);
+  assert.deepEqual(signUp.mock.calls[0].arguments.slice(0, 2), ['wss://oya.test/ws', 'me@x.test']);
   assert.deepEqual([values.apiKey, values.claimUrl], ['new-key', 'https://oya.test/claim#k']);
   assert.equal(posts[0][0], 'https://oya.test/api/config');
   assert.deepEqual([posts[0][1].llm_provider, posts[0][1].openai_api_key], ['chatgpt', 'chatgpt-desktop']);
@@ -75,4 +123,50 @@ it('a retry after a later step failed starts from the ChatGPT sign-in that worke
   assert.equal(chatgpt.signIn.mock.callCount(), 1);
   await onboarding.connect({ importLogins: false });
   assert.equal(chatgpt.signIn.mock.callCount(), 2, 'a finished connect forgets it, so the next is a fresh sign-in');
+});
+
+it('the Gemini key route makes a key from the typed email, puts the project on Gemini, and connects', async () => {
+  const posts: any[] = [];
+  mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    posts.push(JSON.parse(String(init.body)));
+    return new Response('{}');
+  });
+  const { onboarding, values, socket, mirror, signUp, chatgpt } = setup();
+  await onboarding.connectWithKey({ email: ' me@y.test ', key: ' AIza1 ', importLogins: true });
+  assert.deepEqual(signUp.mock.calls[0].arguments.slice(0, 2), ['wss://oya.test/ws', 'me@y.test']);
+  assert.deepEqual([posts[0].llm_provider, posts[0].openai_api_key, posts[0].chat_model], ['gemini', 'AIza1', null]);
+  assert.deepEqual([socket.connected, mirror.importOnConnect, values.modelFromKey], [1, true, true]);
+  assert.equal(chatgpt.signIn.mock.callCount(), 0);
+});
+
+it('the Gemini key route keeps an existing Oya key and does not reconnect', async () => {
+  mock.method(globalThis, 'fetch', async () => new Response('{}'));
+  const { onboarding, socket, signUp } = setup('existing');
+  await onboarding.connectWithKey({ email: 'me@y.test', key: 'AIza1', importLogins: false });
+  assert.deepEqual([signUp.mock.callCount(), socket.connected], [0, 0]);
+});
+
+it('the Gemini key route refuses a bad email or an empty key before calling anything', async () => {
+  const fetched = mock.method(globalThis, 'fetch', async () => new Response('{}'));
+  const { onboarding, signUp } = setup();
+  await assert.rejects(onboarding.connectWithKey({ email: 'nope', key: 'AIza1', importLogins: false }), /email/);
+  await assert.rejects(onboarding.connectWithKey({ email: 'me@y.test', key: ' ', importLogins: false }), /Gemini/);
+  assert.deepEqual([signUp.mock.callCount(), fetched.mock.callCount()], [0, 0]);
+});
+
+it('the project has a model once a Gemini key is in, without a ChatGPT sign-in', async () => {
+  mock.method(globalThis, 'fetch', async () => new Response('{}'));
+  const { onboarding, chatgpt } = setup('existing');
+  chatgpt.status = () => ({ connected: false, email: '' });
+  assert.equal(onboarding.status().hasModel, false);
+  await onboarding.connectWithKey({ email: 'me@y.test', key: 'AIza1', importLogins: false });
+  assert.equal(onboarding.status().hasModel, true);
+});
+
+it('a new Oya key forgets that an old one had a Gemini model', async () => {
+  mock.method(globalThis, 'fetch', async () => new Response('{}'));
+  const { onboarding, values } = setup();
+  values.modelFromKey = true;
+  await onboarding.connect({ importLogins: false });
+  assert.equal(values.modelFromKey, false);
 });

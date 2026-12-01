@@ -17,25 +17,36 @@
     "test:integration": "node --import ./tests/support/hermetic.js --test --test-concurrency=1 tests/integration/flow-recorder.test.js tests/integration/workflow-v2.test.js tests/integration/playbook.test.js tests/integration/playbook-cleanup.test.js tests/integration/control-lock.test.js tests/integration/desktop-control.test.js tests/integration/durable-control.test.js tests/integration/control-api.test.js tests/integration/control-worker.test.js tests/integration/control-cluster.test.js tests/integration/security.test.js tests/integration/pool.test.js tests/integration/sandbox.test.js tests/integration/cdp.test.js tests/integration/dialog.test.js tests/integration/login-auto.test.js tests/integration/mcp-lifecycle.test.js tests/integration/control-plane.test.js tests/integration/providers.test.js tests/integration/provider-flow.test.js tests/integration/persona-persistence.test.js tests/integration/persona-repository.test.js tests/integration/gateway.test.js tests/integration/anonymity.test.js tests/integration/challenges.test.js tests/integration/login-flow.test.js tests/integration/control-pg-client.test.js tests/integration/fleet-k8s.test.js tests/integration/key-storage.test.js tests/integration/slack.test.js tests/integration/egress-rules.test.js tests/integration/llm.test.js tests/integration/totp-login.test.js tests/integration/upload.test.js tests/integration/native-fixture.test.js tests/integration/native-cdp-connection.test.js tests/integration/native-mcp.test.js tests/integration/login-flow.test.js",
     "test:coverage": "node --import ./tests/support/hermetic.js --test --experimental-test-coverage --test-coverage-lines=95 --test-coverage-branches=90 --test-coverage-functions=90 --test-coverage-include='src/**' --test-coverage-exclude='src/public/**' --test-reporter=spec --test-reporter-destination=stdout --test-reporter=lcov --test-reporter-destination=lcov.info 'tests/unit/**/*.test.ts'",
     "stealth": "node tests/integration/stealth.test.js",
-    "test:native-services": "node --import ./tests/support/hermetic.js --test --test-concurrency=1 tests/integration/native-fixture.test.js tests/integration/native-cdp-connection.test.js tests/integration/login-auto.test.js tests/integration/totp-login.test.js tests/integration/upload.test.js tests/integration/challenges.test.js tests/integration/dialog.test.js tests/integration/native-mcp.test.js tests/integration/login-flow.test.js"
+    "test:native-services": "node --import ./tests/support/hermetic.js --test --test-concurrency=1 tests/integration/native-fixture.test.js tests/integration/native-cdp-connection.test.js tests/integration/login-auto.test.js tests/integration/totp-login.test.js tests/integration/upload.test.js tests/integration/challenges.test.js tests/integration/dialog.test.js tests/integration/native-mcp.test.js tests/integration/login-flow.test.js",
+    "postinstall": "node install/private-signal-logs.mjs"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^0.132.1",
-    "@aws-sdk/client-ecs": "^3.1147.0",
-    "@aws-sdk/client-sso": "^3.1147.0",
-    "@aws-sdk/credential-providers": "^3.1147.0",
-    "@daytona/sdk": "0.223.0",
-    "@modelcontextprotocol/sdk": "^1.32.1",
-    "@sentry/node": "^11.5.0",
-    "@supabase/supabase-js": "^2.117.3",
+    "@anthropic-ai/sdk": "^1.8.0",
+    "@aws-sdk/client-ecs": "^3.1167.0",
+    "@aws-sdk/client-marketplace-metering": "^3.1167.0",
+    "@aws-sdk/client-sso": "^3.1167.0",
+    "@aws-sdk/credential-providers": "^3.1167.0",
+    "@daytona/sdk": "0.231.1",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@sentry/node": "^11.12.0",
+    "@supabase/supabase-js": "^2.119.0",
+    "baileys": "7.0.0-rc14",
     "cors": "^2.8.6",
-    "dotenv": "^18.0.6",
-    "express": "^5.2.1",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
     "pg": "^8.23.1",
-    "ws": "^8.22.0"
+    "quickjs-emscripten-core": "0.32.0",
+    "ws": "^8.22.2"
   },
   "overrides": {
-    "qs": "^6.16.0"
+    "qs": "6.16.1",
+    "minimatch": "11.0.4",
+    "glob": "14.0.2",
+    "@hono/node-server": "2.1.11",
+    "hono": "4.13.19",
+    "fast-uri": "3.1.9",
+    "ip-address": "10.7.4"
   },
   "engines": {
     "node": ">=22.18"
@@ -44,15 +55,15 @@
     "@eslint/js": "^10.0.1",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
-    "@types/node": "^24.19.1",
+    "@types/node": "^24.19.2",
     "@types/pg": "^8.23.1",
     "@types/ws": "^8.18.2",
-    "eslint": "^10.12.0",
+    "eslint": "^10.14.0",
     "eslint-config-prettier": "^10.1.8",
-    "eslint-plugin-jsdoc": "^65.2.0",
-    "globals": "^17.13.0",
-    "prettier": "^3.9.9",
+    "eslint-plugin-jsdoc": "^65.4.5",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
     "typescript": "^6.0.3",
-    "typescript-eslint": "^8.71.1"
+    "typescript-eslint": "^8.72.2"
   }
 }

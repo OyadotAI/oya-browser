@@ -51,14 +51,32 @@ export const OPEN_EXTERNAL_APP_CHOICE = 1;
 
 /** Explicit approval, with Block as the default media permission response. */
 export const ALLOW_MEDIA_CHOICE = 1;
+/** Recovery opens Settings only through its explicit second button; Escape dismisses. */
+export const MEDIA_SETTINGS_ACTION = { defaultId: 1, cancelId: 0 };
+/** Failed settings launches retain a single safe acknowledgement and the manual path. */
+export const MEDIA_MANUAL_ACTION = { buttons: ['OK'], defaultId: 0, cancelId: 0 };
+/** A stalled OS settings handoff must release the approval queue before later requests expire. */
+export const MEDIA_SETTINGS_OPEN_MS = 5_000;
+/** The end-call dialog's "Close Window" or "Quit" button; Cancel is 0, the default. */
+export const END_CALL_CHOICE = 1;
+/** Past this many sites, the end-call dialog names the first and counts the rest. */
+export const END_CALL_NAMED_SITES = 2;
+/** How long after the OS announces a logout or power-off a quit still goes through unasked; past it, another app cancelled and calls are guarded again. */
+export const SHUTDOWN_GRACE_MS = 60_000;
 /** The file in the user-data folder the remembered site permissions live in. */
 export const SITE_PERMISSIONS_FILE = 'site-permissions.json';
+/** Small bursts of device and screen preflights may wait behind one native consent dialog. */
+export const MEDIA_PERMISSION_WAITERS = 4;
+/** Abandoned approvals cannot retain waiting native permission callbacks indefinitely. */
+export const MEDIA_PERMISSION_WAIT_MS = 30_000;
 /** Bound native passkey chooser size and untrusted account labels. */
 export const PASSKEY_ACCOUNT_LIMIT = 20;
 /** Keep account buttons readable without control characters. */
 export const PASSKEY_LABEL_LIMIT = 100;
 /** Cancel abandoned account selection rather than retaining an authentication request indefinitely. */
 export const PASSKEY_PROMPT_TIMEOUT_MS = 60_000;
+/** Native frames have no removal event; recheck only while one bounded account chooser exists. */
+export const PASSKEY_RECHECK_MS = 100;
 
 /** Native chooser never makes credential use the default action. */
 export const PASSKEY_DIALOG = { message: 'Sign in with a passkey', defaultId: 0, cancelId: 0, noLink: true };
@@ -112,3 +130,18 @@ export const PASSTHROUGH_REFUSED: Record<string, string> = {
 };
 /** The browser's own profile as a CDP browserContextId: Playwright needs one on every target. */
 export const DEFAULT_BROWSER_CONTEXT = 'default';
+/** The maintainer-authorized isolated experiment is never enabled by ordinary desktop launches. */
+export const BROWSER_PASSKEY_SWITCH = '--oya-native-passkeys';
+/** Native policy events must implement both admission and final-success checks before the app trusts them. */
+export const BROWSER_PASSKEY_PROTOCOL_VERSION = 1;
+/** Opaque native attempt identities never become unbounded stored renderer strings. */
+export const BROWSER_PASSKEY_REQUEST_ID_LIMIT = 128;
+/** Only canonical native transport metadata is accepted; it carries no credential identifiers. */
+export const BROWSER_PASSKEY_TRANSPORTS = ['usb', 'nfc', 'ble', 'internal', 'hybrid'] as const;
+
+/** Shortest unbroken base64url run an error report treats as a possible key: an Oya API key is 32 (as the server's). */
+export const SECRET_MIN_CHARS = 32;
+/** Characters of an error's text a report keeps: enough to tell errors apart, too few to carry a page. */
+export const REPORT_TEXT_MAX_CHARS = 200;
+/** How long a fatal main-process error waits for its report to leave before the handler moves on, in ms. */
+export const REPORT_FLUSH_MS = 2000;

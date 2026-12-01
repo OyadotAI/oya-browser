@@ -2,6 +2,7 @@
  * REST API: mounts the resource routers under /api.
  */
 
+import { assistants } from '../modules/assistants/index.ts';
 import { Router } from 'express';
 import { registry } from '../modules/browsers/registry.ts';
 import '../modules/browsers/live-view.ts';
@@ -20,13 +21,19 @@ import { router as agentSignupRoutes } from '../modules/auth/agent-routes.ts';
 import { router as fleetRoutes } from '../modules/fleet/routes.ts';
 import { router as browsersRoutes } from '../modules/browsers/routes.ts';
 import { personaRoutes } from '../modules/personas/routes.ts';
+import { personaGroupRoutes } from '../modules/personas/group-routes.ts';
 import { container } from './container.ts';
+import { marketplaceRoutes, marketplaceConfig } from '../modules/marketplace/index.ts';
+import { consoleUrl } from '../modules/slack/service.ts';
 import { accountRoutes } from '../modules/erasure/index.ts';
 import { router as pairingRoutes } from '../modules/pairing/routes.ts';
 import { router as proxiesRoutes } from '../modules/proxies/routes.ts';
 import { router as gatewayRoutes } from '../modules/gateway/routes.ts';
 import { router as configRoutes } from '../modules/config/routes.ts';
+import { requestLlmMiddleware } from '../modules/config/request-llm.ts';
+import { laneMiddleware } from '../modules/browsers/connection/lane.ts';
 import { router as runsRoutes } from '../modules/playbooks/routes.ts';
+import { router as translateRoutes } from '../modules/translate/index.ts';
 import { router as routinesRoutes } from '../modules/routines/routes.ts';
 import { router as poolRoutes } from '../modules/browsers/pool-routes.ts';
 import { billingRoutes, hosted } from '../modules/billing/index.ts';
@@ -84,6 +91,12 @@ function routeLabel(req) {
     .replace(/\/[A-Za-z0-9_-]{24,}/g, '/:token');
 }
 
+/** A model the caller picked for this request (`new Oya({ model })`), kept with the request's work and never saved. */
+router.use(requestLlmMiddleware);
+
+/** The lane the caller named (X-Oya-Agent), kept with the request's work so a desktop gives it one tab. */
+router.use(laneMiddleware);
+
 // Sign-in attempts are counted per browser so a wrong password cannot be typed
 // until the account locks. A browser that is gone cannot lock anything, and
 // keeping its tally would refuse a later browser that reused the id.
@@ -91,6 +104,8 @@ registry.on('browser:disconnected', ({ id }) => siteLogin.forget(id));
 
 /** Resources. Mounted without a prefix so req.path, which the role guards read, is unchanged. Auth: sign-in, account and API keys. */
 router.use(authRoutes);
+/** AWS purchase registration uses account sessions and remains distinct from paid activation. */
+router.use(marketplaceRoutes(container.marketplace, () => marketplaceConfig(consoleUrl())));
 /** Who the calling credential is signed in as, with the plan where this server has plans. */
 router.use(whoamiRoutes(async (userId) => (hosted() ? container.billing.subscriptions.plan(userId) : null)));
 /** Agent self-signup: an AI agent gets its own key, no person needed. */
@@ -101,6 +116,8 @@ router.use(fleetRoutes);
 router.use(browsersRoutes);
 /** Personas and their credentials, MFA and proxy. */
 router.use(personaRoutes(container.personas));
+/** Persona groups: named sets of personas a browser start can name instead of one. */
+router.use(personaGroupRoutes(container.groups));
 /** Desktop app pairing codes. */
 router.use(pairingRoutes);
 /** Saved proxies. */
@@ -111,8 +128,12 @@ router.use(gatewayRoutes);
 router.use(configRoutes);
 /** Playbooks and runs. */
 router.use(runsRoutes);
+/** Page translation for the desktop browser. */
+router.use(translateRoutes);
 /** Routines: the project's scheduled prompts, which its desktop apps run. */
 router.use(routinesRoutes);
+/** Managed assistants and their inbound messaging channels. */
+router.use(assistants);
 /** The shared browser pool and its cookies. */
 router.use(poolRoutes);
 /** The signed-in person's plan: see it, subscribe, manage it. */

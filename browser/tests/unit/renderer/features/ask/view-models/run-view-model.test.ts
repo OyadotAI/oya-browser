@@ -35,6 +35,40 @@ describe('RunViewModel', () => {
   /** The step line as people read it. */
   const line = () => `${run.state.label || ASK_TEXT.thinking} ${progressMeta(run.state.count, run.state.seconds)}`;
 
+  describe('a dropped connection', () => {
+    it('says Reconnecting on the live line, before the run has a name and with no run id of its own', () => {
+      agent('', { kind: 'reconnecting' });
+      assert.match(line(), /^Reconnecting…/);
+      assert.equal(run.state.orb, 'thinking');
+    });
+
+    it('goes back to the run once it is heard again', () => {
+      agent('r1', { kind: 'start' });
+      agent('', { kind: 'reconnecting' });
+      agent('', { kind: 'resumed' });
+      assert.equal(run.state.label, '');
+    });
+
+    it('the next narrated step clears it, and the steps before it are kept', () => {
+      agent('r1', { kind: 'start' });
+      agent('r1', { kind: 'step', line: 'Opening the form' });
+      agent('', { kind: 'reconnecting' });
+      agent('r1', { kind: 'step', line: 'Typing the name' });
+      assert.equal(run.state.label, '');
+      assert.equal(run.state.card?.steps.length, 2);
+    });
+
+    it("ignores another tab's connection", () => {
+      const mine = new RunViewModel(fake.bridge, 3);
+      mine.begin();
+      fake.emit('onAgentEvent', { runId: '', event: { kind: 'reconnecting' }, tabId: 8 });
+      assert.equal(mine.state.label, '');
+      fake.emit('onAgentEvent', { runId: '', event: { kind: 'reconnecting' }, tabId: 3 });
+      assert.equal(mine.state.label, ASK_TEXT.reconnecting);
+      mine.dispose();
+    });
+  });
+
   describe('the card', () => {
     it('draws the plan and one narrated line per action once its run has started', () => {
       agent('r1', { kind: 'start', task: 'find jordans' });
@@ -76,6 +110,51 @@ describe('RunViewModel', () => {
       assert.equal(run.state.orb, 'done');
       mock.timers.tick(C.CHAT_ORB_REST_MS);
       assert.equal(run.state.orb, 'idle');
+    });
+
+    it('a finished run’s summary and title come from the answer’s usage', () => {
+      agent('r1', { kind: 'start' });
+      agent('r1', { kind: 'step', line: 'Opening amazon.com' });
+      mock.timers.tick(4 * C.MS_PER_SECOND);
+      const finished = run.finish(true, { input: 148210, output: 63904 });
+      assert.equal(finished?.summary, '1 step · 4s · 212.1K tokens');
+      assert.equal(finished?.title, '148,210 input · 63,904 output tokens');
+    });
+
+    it('a finished run without usage has no token figure and no title', () => {
+      agent('r1', { kind: 'start' });
+      agent('r1', { kind: 'step', line: 'Opening amazon.com' });
+      const finished = run.finish(false);
+      assert.doesNotMatch(finished?.summary ?? '', /token/);
+      assert.equal(finished?.title, '');
+    });
+
+    it('a run stopped before its answer shows the tokens the server last told', () => {
+      agent('r1', { kind: 'start' });
+      agent('r1', { kind: 'step', line: 'Opening linkedin.com' });
+      agent('r1', { kind: 'usage', input: 40000, output: 2000 });
+      agent('r1', { kind: 'usage', input: 90000, output: 4000 });
+      const finished = run.finish(false);
+      assert.match(finished?.summary ?? '', / · 94K tokens$/);
+      assert.equal(finished?.title, '90,000 input · 4,000 output tokens');
+    });
+
+    it('the answer’s own usage wins over what the live run told', () => {
+      agent('r1', { kind: 'start' });
+      agent('r1', { kind: 'step', line: 'Opening linkedin.com' });
+      agent('r1', { kind: 'usage', input: 1000, output: 10 });
+      assert.match(run.finish(true, { input: 5000, output: 100 })?.summary ?? '', / · 5.1K tokens$/);
+    });
+
+    it('a new run does not show the last run’s tokens', () => {
+      agent('r1', { kind: 'start' });
+      agent('r1', { kind: 'step', line: 'a' });
+      agent('r1', { kind: 'usage', input: 1000, output: 10 });
+      run.finish(true);
+      run.begin();
+      agent('r2', { kind: 'start' });
+      agent('r2', { kind: 'step', line: 'b' });
+      assert.doesNotMatch(run.finish(true)?.summary ?? '', /token/);
     });
 
     it('leaves no card for a run that had neither steps nor a plan', () => {

@@ -16,6 +16,30 @@ The shared standards (size limits, doc comments, no magic numbers) are in the
 root [ARCHITECTURE.md](../ARCHITECTURE.md), and `npm run lint` enforces them.
 This file covers what is specific to the browser.
 
+## Page translation
+
+`main/translate/` owns consent and execution for personal desktop tabs. The
+toolbar and native context menu request the same main-owned confirmation; its
+opaque id binds the exact tab, document, origin, source and OS target language.
+Only confirmation permits page text to reach the project's model. Known-language
+pages can continue for up to 20 further pages in that tab and origin; leaving the
+language/site scope, Show original, recording or agent takeover revokes it.
+
+`page/translation-guard.ts` fences isolated-world collection, text writes and
+restoration by document and run. Restoration tombstones queued work. Up to three
+model requests may already be outstanding when stopped and can still be billed.
+Failed restoration of a live document blocks agent reads, including explicit-tab
+screenshots and the external front door, until restoration succeeds or the
+document is replaced. Failed old-document cleanup cannot poison a replacement.
+Only nodes Oya actually changed are restored, and only while they retain that
+written value. Text the site creates is not inferred to be a translated clone
+from string equality; dynamic text inside editable or excluded regions is left alone.
+
+`node tests/integration/desktop-translation.mjs` checks production translation,
+toolbar and dialogs in branded stock Oya with a disposable profile and fake model.
+It covers native view stacking, four consent layouts, keyboard focus and late
+results. It does not exercise a signed-in server or a live model provider.
+
 ## Required native agent-control architecture
 
 **Production control uses native browser APIs. Release validation is platform-specific.**
@@ -276,6 +300,13 @@ old CDP-backed tests alone does not satisfy these gates.
   IPC contract every side imports), and the modules the server imports too:
   `src/workflow/`, `src/page/`, `src/anonymity/`. `src/dev/launch.ts` is the
   dev launcher Node runs directly; it is not built.
+- Interactive macOS development launches use Launch Services (`open -n -W`)
+  with the same branded bundle identity, inherited environment and argument
+  boundaries, so native privacy consent belongs to Oya. Startup output stays in
+  separate owner-only files in the printed `oya-development-*` temporary folder.
+  That process is a waiter, not Oya: Ctrl+C stops the waiter; close Oya to quit
+  the GUI. Its result is not an application exit status. Imported
+  `developmentExecutable()` and `--prepare` retain direct fixture-launch behavior.
 - ES modules, named exports only. Imports name the file with its `.ts`
   extension: Node runs the sources directly in tests (and in the server) by
   stripping types, and electron-vite bundles them for the app.
@@ -592,6 +623,18 @@ per-browser endpoint to make the target unambiguous.
   motion. It offers a native takeover confirmation, deduplicated while open and
   rate-limited for pointer motion. Blocked input is never replayed after takeover.
 
+## Windows release signing
+
+`build/windows-signing.cjs` merges the existing package build with Microsoft Artifact Signing
+options after validating the protected environment's identity, endpoint and publisher metadata.
+It removes competing local-certificate options while preserving required signing and update
+signature verification. The OIDC identity has only the exact Public Trust profile's signer role;
+its GitHub environment requires review of the concrete run and permits only main/preflight and
+version-tag/release refs. `build/verify-release-ref.cjs` binds the release to current main before
+authentication. The manual preflight compiles and signs an owned harmless PE, verifies its exact
+subject and timestamp and never publishes an artifact. Paid subscription and publisher validation
+are external prerequisites; missing configuration never enables unsigned distribution.
+
 ## Tests
 
 | Command                                                       | Runs                                                                                          |
@@ -734,13 +777,39 @@ saved before asking macOS, so an OS denial does not repeat the site's Allow
 dialog. Permission checks still require macOS to report the device as granted.
 Every check and
 request still passes `app/media-gate.ts` before the store is read and again
-after each prompt: it rejects other origins, agent-driven tabs, background tabs
-and governed runtimes, and a document replaced during a prompt. "Forget site
+after each prompt. `app/media-owner.ts` resolves the exact requester window rather
+than the application's selected agent target; its selected human-owned tab may
+ask even when another window is the application target. The original window,
+session, profile and document remain bound across approval; transferring a tab
+invalidates pending consent. Unregistered/private requesters, other origins,
+agent-driven or unselected tabs and governed runtimes are refused. Site and
+recovery dialogs belong to the requester window. "Forget site
 permissions" in the library menu clears the current profile's grants. Screen
 sharing (`app/screen-share.ts`) goes through the same gate and site consent.
+`app/media-recovery.ts` explains observed denial separately for each device and
+document, opens only a fixed device-specific Settings pane after a deliberate
+action, and retains manual instructions if the OS opener fails. Restricted
+permissions receive managed-device guidance; unknown native failures are not
+described as confirmed denial. Recovery never grants permission or retries a call.
 Every getDisplayMedia request then opens Oya's source picker (`main/screen-share/`):
 Oya tabs, application windows and entire screens have native previews, with no
-default selection. Cancel or Escape returns no stream. A remembered site grant
+default selection. Empty or undecodable captures show a placeholder instead of a
+broken image. Detached macOS/Windows tabs render briefly on an invisible,
+non-interactive native surface so never-shown restored tabs also get previews.
+Capture waits for first paint, preserves live tab owners and existing viewport
+sizes, excludes the temporary surface from the window list, and detaches every
+borrowed view before destroying it. When macOS reports denied access, a bounded native enumeration runs
+before refusal, allowing the OS to register Oya and request permission. Persistent
+denial refuses the shared media preflight and offers the exact Screen Recording
+settings pane, including manual-add and restart instructions; it never grants a
+stream. Oya-tab sharing is also unavailable while that preflight is refused:
+stock Electron exposes no safe distinction between modern display requests and
+legacy desktop constraints at that stage. After preflight succeeds, enumeration
+errors and empty lists preserve available Oya tabs without falsely diagnosing an
+OS denial. Desktop choices are rechecked for
+OS access before delivery. Picker recovery IPC accepts only its live main frame and
+a fixed settings URL. Native owner teardown cancels even if an ownership guard throws.
+Cancel or Escape returns no stream. A remembered site grant
 never selects a source. The picker is a private sandboxed sheet with exact-frame
 IPC; opaque choice tokens resolve to native sources only in the main process.
 Tabs must belong to the requesting profile and remain human-owned; navigation,
@@ -750,7 +819,13 @@ Sharing is video only. The OS picker is not used because Electron skips the
 handler when it is, so no gate would run. Electron's empty-device
 media preflight requires screen consent too: both getDisplayMedia and legacy
 desktop constraints use that preflight. Camera and microphone requests retain
-their separate consent path. Only active HTTPS
+their separate consent path. Native approvals are serialized through
+`app/media-queue.ts`: up to four independent callbacks can wait for 30 seconds
+behind the active approval. A waiting request captures its document generation,
+origin and profile before joining the queue and rechecks them and human ownership
+before and after approval. Timed-out requests are removed without releasing an
+active native dialog; selected sources are never reused between requests.
+Only active HTTPS
 same-origin requesters can ask. Media capture is never globally granted. Existing
 streams remain under the site's stop/mute controls; these checks govern new
 access, not forced termination of existing calls. Ordinary playback/autoplay
@@ -763,7 +838,13 @@ and native display-media handoff using only the isolated test page as the captur
 source. Native pointer input verifies all three picker categories, disabled Share
 before selection, repeat selection, cancellation and ownership revocation. OS
 window/display enumeration is stubbed in this hermetic test. It does not validate
-real hardware or macOS privacy dialogs.
+real hardware or macOS privacy dialogs. The overlap fixture additionally exercises
+native microphone/camera requests arriving with a screen request, cancellation
+and retry, and revocation by reload, profile change or agent takeover.
+The requester-window fixture uses the production window-service router with two
+native Oya windows, combined fake microphone/camera tracks and usable video
+pixels. It checks permission-query transitions from prompt to granted and an
+explicit tab share while a different window remains the application target.
 
 ### Session restore
 
@@ -783,9 +864,24 @@ closing back to the start page deliberately saves an empty session.
 Desktop page protection no longer installs the synthetic WebAuthn cancellation
 shim. Chromium owns RP validation, registration, assertion and abort handling.
 `app/passkeys.ts` supplies a Cancel-default native account chooser for Electron's
-`select-webauthn-account` event. Choices are limited to the current human-controlled
-surface and cancelled on navigation, destruction or timeout. Credentials and
-private keys are never exposed through renderer IPC, notifications or agent tools.
+`select-webauthn-account` event. `app/passkey-request.ts` resolves the source's
+actual window and per-tab human ownership, so an agent in another tab does not
+block a person's chooser. The original native frame/session, profile epoch and
+window remain bound throughout selection. A tracked popup opener losing human
+ownership cancels the chooser. Popup
+adoption provenance is checked through every exact opener and owning window;
+an unclaimed popup cannot inherit consent from an agent's originating tab.
+Requester/ancestor navigation, destruction, takeover and timeout cancel;
+same-document changes and unrelated
+iframe navigation do not. Frame removal is checked every 100ms only while the
+bounded chooser exists because stock Electron has no frame-removal event.
+Credentials and private keys are never exposed through renderer IPC,
+notifications or agent tools.
+
+`test:desktop-passkeys` uses actual stock Oya windows and frame events with a
+controlled native-dialog seam to verify scoped ownership, parent selection,
+navigation and takeover. It does not exercise a biometric ceremony or prove
+keychain/iCloud/phone support; those require the signed app and physical method.
 
 Provisioned macOS builds use `APPLE_TEAM_ID` and `OYA_WEBAUTHN_PROFILE` to configure one stable keychain access group.
 The build embeds it for `app.configureWebAuthn` and the packaging hook adds the

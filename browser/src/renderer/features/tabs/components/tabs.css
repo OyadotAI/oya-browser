@@ -30,6 +30,13 @@ body.mode-browsing .tab-bar {
 :root[data-platform='darwin'] .tab-bar {
   padding-left: 80px;
 }
+/*
+ * Room for Windows' caption buttons, drawn over the strip's right end (titleBarOverlay in main/shell/window.ts).
+ * The titlebar-area variables say where they start; 138px is their width at 100% if a build lacks the variables.
+ */
+:root[data-platform='win32'] .tab-bar {
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)));
+}
 .tab-list {
   position: relative;
   display: flex;
@@ -160,7 +167,7 @@ body.mode-browsing .tab-bar {
 .tab-icon .tab-mark {
   width: 16px;
   height: 16px;
-  border-radius: 3px;
+  border-radius: 0;
 }
 .tab-icon svg.icon {
   width: 14px;
@@ -203,6 +210,9 @@ body.mode-browsing .tab-bar {
   transform: none;
 }
 .tab-close {
+  /* Above the tiny or pinned tab's title, which is stretched over the whole tab and would take the click. */
+  position: relative;
+  z-index: 1;
   flex: none;
   display: grid;
   place-items: center;
@@ -253,8 +263,12 @@ body.mode-browsing .tab-bar {
   inset: 0;
   opacity: 0;
 }
-/* The active tiny tab swaps its icon for its close button; a pinned one has no close button, so it keeps its icon. */
-.tab-list[data-size='tiny'] .tab-item.active:not(.pinned) .tab-icon {
+/* The active tiny tab swaps its icon for its close button; a pinned one has no close button, so it keeps its icon,
+   and a shared one keeps its icon (and its ring) and drops close: Delete, middle-click and Cmd+W still close it. */
+.tab-list[data-size='tiny'] .tab-item.active:not(.pinned):not(.sharing) .tab-icon {
+  display: none;
+}
+.tab-list[data-size='tiny'] .tab-item.active.sharing .tab-close {
   display: none;
 }
 /* ── Pinned: the icon alone at a fixed width, at every strip size, as in Chrome (matches TAB_PINNED_WIDTH) ── */
@@ -281,7 +295,9 @@ body.mode-browsing .tab-bar {
   height: 7px;
   border-radius: 50%;
   background: var(--oya);
-  box-shadow: 0 0 0 1.5px var(--chrome-bar);
+  box-shadow:
+    inset 0 0 0 1px var(--accent-edge),
+    0 0 0 1.5px var(--chrome-bar);
 }
 /* It pulses while commands are arriving; between them it stays lit, so a long model step does not hide it. */
 :root[data-agent-active='true'] .tab-item.agent .tab-icon::after {
@@ -290,9 +306,18 @@ body.mode-browsing .tab-bar {
 @keyframes tab-agent {
   50% {
     box-shadow:
+      inset 0 0 0 1px var(--accent-edge),
       0 0 0 1.5px var(--chrome-bar),
       0 0 6px 1px color-mix(in srgb, var(--oya) 70%, transparent);
   }
+}
+/* ── Shared in a call: a still red ring round the icon, like the recording state; the agent light pulses, this does not ── */
+.tab-item.sharing .tab-icon::before {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border: 1.5px solid var(--danger);
+  border-radius: 0;
 }
 /* ── Opening, closing and dragging ── */
 .tab-item.opening {
@@ -321,7 +346,7 @@ body.mode-browsing .tab-bar {
   border-radius: var(--tab-radius);
   background: var(--chrome-bar);
   box-shadow:
-    0 6px 16px #0000002e,
+    0 6px 16px color-mix(in srgb, var(--shadow-ink) 18%, transparent),
     0 0 0 0.5px var(--hairline);
   transition: box-shadow var(--tab-motion) var(--tab-ease);
 }
@@ -370,7 +395,7 @@ body.mode-browsing .tab-bar {
   z-index: 300;
   max-width: 340px;
   padding: 6px 12px;
-  border-radius: 10px;
+  border-radius: 0;
   background: var(--surface);
   box-shadow: var(--shadow);
   pointer-events: none;
@@ -409,6 +434,47 @@ body.mode-browsing .tab-bar {
   .tab-bar .tab-new,
   .tab-bar #btn-commands {
     transition: none;
+    animation: none;
+  }
+}
+/* ── A tab carried in from another window: lifted in the gap the strip opened for it, like a dragged tab ── */
+.tab-list .tab-item.incoming {
+  position: absolute;
+  bottom: 0;
+  z-index: 2;
+  border-radius: var(--tab-radius);
+  background: var(--chrome-bar);
+  color: var(--text);
+  font-weight: 500;
+  box-shadow:
+    0 6px 16px color-mix(in srgb, var(--shadow-ink) 18%, transparent),
+    0 0 0 0.5px var(--hairline);
+  pointer-events: none;
+  transition: none;
+  animation: tab-incoming-in var(--tab-motion) var(--tab-ease);
+}
+.tab-list .tab-item.incoming::before,
+.tab-list .tab-item.incoming::after {
+  opacity: 0;
+}
+.tab-item.incoming .tab-title {
+  display: flex;
+  align-items: center;
+}
+.tab-incoming-room {
+  flex: none;
+  width: var(--tab-width);
+  animation: tab-open var(--tab-motion) var(--tab-ease);
+}
+@keyframes tab-incoming-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.96);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tab-list .tab-item.incoming,
+  .tab-incoming-room {
     animation: none;
   }
 }

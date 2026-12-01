@@ -48,6 +48,17 @@ describe('recordedRun', () => {
     assert.equal(recordedRun({ steps }).prompt, '');
   });
 
+  it('still sanitizes a recording a page sends, dropping actions it does not take from a page', () => {
+    const steps = [
+      { action: 'click', el: { text: 'Go' } },
+      { action: 'keyboard_type', text: 'x' },
+    ];
+    assert.deepEqual(
+      recordedRun({ steps }).steps.map((s) => s.action),
+      ['click'],
+    );
+  });
+
   it('refuses a recording with nothing to replay', () => {
     assert.throws(() => recordedRun({ steps: [] }), { status: 400 });
   });
@@ -85,6 +96,18 @@ describe('playable and runnable', () => {
   it('runs a prompt, or a playbook whose data and secrets cover it', () => {
     assert.deepEqual(runnable(KEY, { prompt: 'go', data: {}, secrets: {} } as any), { pb: null });
     assert.equal(runnable(KEY, { playbook: 'signup', data: {}, secrets: { pw: 'x' } } as any).pb.name, 'signup');
+  });
+
+  it('runs an unsaved playbook definition, checked as a save would be, without storing it', () => {
+    const draft = { steps: [{ action: 'navigate', url: 'https://a.test/{{path}}' }], defaults: {} };
+    const ok = runnable(KEY, { playbook: draft, data: { path: 'x' }, secrets: {} } as any);
+    assert.equal(ok.pb.name, 'draft');
+    assert.deepEqual(runnable(KEY, { playbook: draft, data: {}, secrets: {} } as any), {
+      status: 400,
+      error: 'Missing data: path',
+    });
+    const broken = runnable(KEY, { playbook: { steps: [{ action: 'rm -rf' }] }, data: {}, secrets: {} } as any);
+    assert.deepEqual(broken, { status: 400, error: 'Step 1 is not a step this server can replay' });
   });
 
   it('refuses both or neither of prompt and playbook', () => {

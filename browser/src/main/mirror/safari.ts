@@ -11,6 +11,10 @@ import { execFileSync } from 'node:child_process';
 import type { ProfileCapture } from './capture.ts';
 import type { SlimCookie } from './read.ts';
 import * as C from './constants.ts';
+import { privately } from './copy.ts';
+// Re-exported from their new homes so existing imports keep resolving.
+export { FULL_DISK_ACCESS } from './constants.ts';
+export { privately } from './copy.ts';
 
 /** Safari as a mirror source: one profile, read from disk. */
 export interface SafariSource {
@@ -28,10 +32,6 @@ export interface SafariSource {
   capture: () => ProfileCapture[];
 }
 
-/** What the person is told when macOS keeps Safari's files from Oya. */
-export const FULL_DISK_ACCESS =
-  'macOS keeps Safari data private. Open System Settings > Privacy & Security > Full Disk Access, turn on Oya Browser, restart it, then import again.';
-
 /** Safari's data directory. */
 const safariDir = (): string => path.join(os.homedir(), 'Library', 'Safari');
 /** Where Safari keeps its cookies, under the home directory. */
@@ -46,17 +46,6 @@ const SAFARI_COOKIES = [
 ];
 /** Safari's cookie file. */
 const cookieFile = (): string => path.join(os.homedir(), ...SAFARI_COOKIES);
-
-/** `read()`, with a macOS privacy refusal explained as Full Disk Access. */
-export function privately<T>(read: () => T): T {
-  try {
-    return read();
-  } catch (error) {
-    if (/EPERM|EACCES|not permitted/i.test(String((error as Error).message)))
-      throw new Error(FULL_DISK_ACCESS, { cause: error });
-    throw error;
-  }
-}
 
 /** The C string at `at` in `buf`. */
 function cString(buf: Buffer, at: number): string {

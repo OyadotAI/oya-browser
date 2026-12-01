@@ -9,6 +9,11 @@ permissions:
   contents: read
 
 env:
+  # A registry connection reset (ECONNRESET) failed npm ci and with it the v1.0.203 release.
+  # npm retries a dropped fetch twice by default; give it five tries with longer backoff.
+  NPM_CONFIG_FETCH_RETRIES: 5
+  NPM_CONFIG_FETCH_RETRY_MINTIMEOUT: 20000
+  NPM_CONFIG_FETCH_RETRY_MAXTIMEOUT: 120000
   REGISTRY: ghcr.io
   IMAGE_SERVER: ghcr.io/oyadotai/oya-browser-server
   IMAGE_BROWSER: ghcr.io/oyadotai/oya-browser
@@ -52,6 +57,7 @@ jobs:
             - 'browser/src/page/**'
             - 'browser/src/anonymity/**'
             - 'browser/package.json'
+            - 'browser/build/minimatch-compat.cjs'
             - 'Dockerfile'
           browser:
             - 'browser/**'
@@ -170,6 +176,10 @@ jobs:
         echo "name=$NAME" >> "$GITHUB_OUTPUT"
 
   deploy:
+    # One deploy per namespace at a time: overlapping runs would delete each other's migration Job.
+    concurrency:
+      group: deploy-oya-browser-dev
+      cancel-in-progress: false
     name: Deploy to GKE (dev)
     # Named so the repo's Deployments panel lists dev beside production, with a link.
     environment:
@@ -205,6 +215,8 @@ jobs:
         cluster_name: ${{ secrets.GKE_CLUSTER }}
         location: ${{ secrets.GKE_ZONE }}
         project_id: ${{ secrets.GKE_PROJECT }}
+        # IAM-checked DNS endpoint: the clusters' public IP endpoint is being closed.
+        use_dns_based_endpoint: true
 
     - name: Create namespace
       run: kubectl create namespace ${{ env.NAMESPACE }} 2>/dev/null || true
@@ -219,6 +231,7 @@ jobs:
         SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
         # Every table lives in Postgres (the Supabase project's own); Supabase itself is sign-in only.
         DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        KEEL_DATABASE_URL: ${{ secrets.KEEL_DATABASE_URL }}
         # Turnstile captcha on sign-in and sign-up. Optional: off when unset.
         TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
         TURNSTILE_SECRET_KEY: ${{ secrets.TURNSTILE_SECRET_KEY }}
@@ -266,6 +279,7 @@ jobs:
           --from-literal=SUPABASE_SERVICE_KEY="${SUPABASE_SERVICE_KEY}" \
           --from-literal=OYA_STORAGE=postgres \
           --from-literal=DATABASE_URL="${DATABASE_URL}" \
+          --from-literal=KEEL_DATABASE_URL="${KEEL_DATABASE_URL}" \
           --from-literal=TURNSTILE_SITE_KEY="${TURNSTILE_SITE_KEY}" \
           --from-literal=TURNSTILE_SECRET_KEY="${TURNSTILE_SECRET_KEY}" \
           --from-literal=OYA_PROFILE_SECRET="${OYA_PROFILE_SECRET}" \
@@ -299,15 +313,16 @@ jobs:
           --docker-password="${GHCR_PAT}" \
           -n ${{ env.NAMESPACE }}
 
-    # The hosted image starts the server directly, so create billing adjustment
-    # tables before any new pod can read them. This additive migration is safe to retry.
-    - name: Apply billing and Keel telemetry migrations
+    # The hosted image starts the server directly, so create billing adjustment and
+    # persona group tables before any new pod can read them. These additive migrations are safe to retry.
+    - name: Apply billing, Keel telemetry and persona group migrations
       env:
         PGDATABASE: ${{ secrets.OYA_MIGRATE_DATABASE_URL || secrets.DATABASE_URL }}
-        PGCONNECT_TIMEOUT: '10'
+        KEEL_DATABASE_URL: ${{ secrets.KEEL_DATABASE_URL }}
       run: |
-        : "${PGDATABASE:?Missing database connection for billing migration}"
-        psql -X --dbname="$PGDATABASE" --set=ON_ERROR_STOP=1 --single-transaction --file=server/migrations/022_admin_billing.sql --file=server/migrations/023_agent_step_grants.sql --file=server/migrations/024_keel_usage.sql
+        scripts/migrate-in-cluster.sh "$NAMESPACE" app "$PGDATABASE" server/migrations/022_admin_billing.sql server/migrations/023_agent_step_grants.sql server/migrations/024_keel_usage.sql server/migrations/025_persona_groups.sql server/migrations/026_keel_activity.sql server/migrations/027_aws_marketplace.sql server/migrations/028_playbook_runs.sql server/migrations/029_self_hosted_licenses.sql
+        # Keel has its own database once KEEL_DATABASE_URL is set; until then its tables stay in the main one.
+        if [ -n "$KEEL_DATABASE_URL" ]; then scripts/migrate-in-cluster.sh "$NAMESPACE" keel "$KEEL_DATABASE_URL" server/migrations/postgres/000_bootstrap.sql server/migrations/024_keel_usage.sql server/migrations/026_keel_activity.sql; fi
 
     - name: Deploy with Kustomize
       run: kubectl apply -k k8s/overlays/dev

@@ -277,24 +277,38 @@ function buildStealthBody() {
  * dialog, and the page offers another way in; so does this, after about as long
  * as dismissing takes. A conditional request (passkey autofill) stays pending
  * in Chrome too, and is left alone. Page scope; assumes the mask preamble.
+ *
+ * `roamingOnly`: the macOS desktop app answers Touch ID passkeys natively, but
+ * still has no dialog for a security key or a phone, so only a request that can
+ * need nothing else is dismissed: a create asking for a cross-platform
+ * authenticator, or a get whose every allowed credential names its transports
+ * and none of them is this Mac. Left pending, Google's "Use a security key"
+ * hung, and every later passkey request on the page failed as already pending.
  */
-function buildPasskeyBody() {
+function buildPasskeyBody({ roamingOnly = false } = {}) {
+  const roaming = `
+    const _roaming = (create, key) => {
+      if (create) return !!(key.authenticatorSelection && key.authenticatorSelection.authenticatorAttachment === 'cross-platform');
+      const allow = key.allowCredentials;
+      return !!(allow && allow.length) && allow.every((c) => !!(c && Array.isArray(c.transports) && c.transports.length) && c.transports.indexOf('internal') < 0);
+    };`;
   return `
   // ── Passkeys: no dialog here, so answer as a dismissed one ──
   if (window.CredentialsContainer) {
     const _dismissed = () => new DOMException(
       'The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.',
-      'NotAllowedError');
-    const _dismiss = (orig) => function (options) {
-      if (!options || !options.publicKey || options.mediation === 'conditional') return _apply(orig, this, arguments);
+      'NotAllowedError');${roamingOnly ? roaming : ''}
+    const _dismiss = (orig, create) => function (options) {
+      if (!options || !options.publicKey || options.mediation === 'conditional') return _apply(orig, this, arguments);${roamingOnly ? `
+      if (!_roaming(create, options.publicKey)) return _apply(orig, this, arguments);` : ''}
       return new Promise((resolve, reject) => {
         const signal = options.signal;
         if (signal) signal.addEventListener('abort', () => reject(signal.reason));
         setTimeout(() => reject(_dismissed()), 1200 + Math.floor(Math.random() * 1600));
       });
     };
-    _patch(CredentialsContainer.prototype, 'get', _dismiss);
-    _patch(CredentialsContainer.prototype, 'create', _dismiss);
+    _patch(CredentialsContainer.prototype, 'get', (orig) => _dismiss(orig, false));
+    _patch(CredentialsContainer.prototype, 'create', (orig) => _dismiss(orig, true));
   }
 `;
 }
@@ -348,9 +362,50 @@ function buildPermissionsBody() {
 `;
 }
 
+/**
+ * navigator.userAgentData as the identity's Chrome says it. Stock Electron's says only "Chromium", which sites read
+ * as an unknown browser (Webex sends it to its desktop app). The getters and the patched methods go through the
+ * mask, so they read as native; getHighEntropyValues keeps Chromium's own promise and only corrects the values.
+ * @param {object} meta - the native policy's userAgentMetadata (identity.ts): brands, fullVersionList, platform, ...
+ */
+function buildUserAgentDataBody(meta) {
+  return `
+  try {
+    const _ua = ${JSON.stringify(meta)};
+    const _uaProto = typeof NavigatorUAData === 'function' ? NavigatorUAData.prototype : null;
+    const _brandList = (list) => list.map((b) => ({ brand: b.brand, version: b.version }));
+    const _uaHigh = { architecture: _ua.architecture, bitness: _ua.bitness, model: _ua.model,
+      platformVersion: _ua.platformVersion, uaFullVersion: _ua.fullVersion, wow64: _ua.wow64,
+      formFactors: _ua.formFactors, mobile: _ua.mobile, platform: _ua.platform };
+    const _uaFix = (values) => {
+      if ('brands' in values) values.brands = _brandList(_ua.brands);
+      if ('fullVersionList' in values) values.fullVersionList = _brandList(_ua.fullVersionList);
+      for (const key of Object.keys(_uaHigh)) if (key in values) values[key] = key === 'formFactors' ? [..._uaHigh[key]] : _uaHigh[key];
+      return values;
+    };
+    if (_uaProto) {
+      _defineGetter(_uaProto, 'brands', Object.freeze(_brandList(_ua.brands)));
+      _defineGetter(_uaProto, 'mobile', _ua.mobile);
+      _defineGetter(_uaProto, 'platform', _ua.platform);
+      _patch(_uaProto, 'getHighEntropyValues', (orig) => function getHighEntropyValues(hints) {
+        return _apply(orig, this, arguments).then(_uaFix);
+      });
+      _patch(_uaProto, 'toJSON', (orig) => function toJSON() { return _uaFix(_apply(orig, this, arguments)); });
+    }
+  } catch {}
+`;
+}
+
 /** Stealth alone, for callers that do not need the fingerprint layer. */
 function buildStealthScript() {
   return `(function() {\n'use strict';\n${buildMaskPreamble()}\n${buildStealthBody()}\n})();`;
 }
 
-module.exports = { buildStealthScript, buildMaskPreamble, buildStealthBody, buildPasskeyBody, buildPermissionsBody };
+module.exports = {
+  buildStealthScript,
+  buildMaskPreamble,
+  buildStealthBody,
+  buildPasskeyBody,
+  buildPermissionsBody,
+  buildUserAgentDataBody,
+};

@@ -4,11 +4,14 @@
  */
 import { useState } from 'react';
 import type { KeyConfig } from '../config';
-import { savedField, withField, type Draft } from './model';
+import { savedField, savedProvider, switchProvider, withField, type Draft } from './model';
 
 /** Reads and edits the settings form over the saved `config`. */
-export function useDraft(config: KeyConfig | null) {
-  const [draft, setDraft] = useState<Draft>({});
+export function useDraft(config: KeyConfig | null, initialProvider?: string) {
+  const [edits, setEdits] = useState<Draft | null>(null);
+  const initial = providerDraft(config, initialProvider);
+  const draft = edits ?? initial;
+  const setDraft = (update: (previous: Draft) => Draft) => setEdits((previous) => update(previous ?? initial));
   const saved = (field: string) => savedField(config, field);
   const value = (field: string) => draft[field] ?? saved(field);
   const set = (field: string, next: string) => setDraft((previous) => withField(previous, field, next, saved(field)));
@@ -17,3 +20,8 @@ export function useDraft(config: KeyConfig | null) {
 
 /** The form as sections see it. */
 export type SettingsForm = ReturnType<typeof useDraft>;
+
+/** Only prepare a credential switch when the builder previewed a different provider. */
+function providerDraft(config: KeyConfig | null, provider?: string) {
+  return config && provider && provider !== savedProvider(config) ? switchProvider(config, {}, provider) : {};
+}

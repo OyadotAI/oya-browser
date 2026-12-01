@@ -12,11 +12,13 @@
  * wires Electron's events to them. See ARCHITECTURE.md.
  */
 import { announceBookmarks } from './shell/bookmarks-bar.ts';
-import electron, { type BrowserView } from 'electron';
+import electron, { type BrowserView, type WebFrameMain } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { applyTelemetryFlags } from '../anonymity/telemetry.ts';
+import * as SentryMain from '@sentry/electron/main';
+import { startSentry } from './app/sentry.ts';
 import { STOCK_PERSONA } from '../shared/stock-persona.ts';
 import { applyDNSLeakPrevention } from '../anonymity/proxy.ts';
 import { AppNativeBackend, startAppNativeCdp } from './app/native-cdp.ts';
@@ -26,19 +28,30 @@ import { Passkeys, configurePasskeys } from './app/passkeys.ts';
 import { startLocalMcp } from './local-mcp/index.ts';
 /** Signing-bound WebAuthn group embedded by the build, empty for unsigned development. */
 declare const __OYA_WEBAUTHN_GROUP__: string;
+/** The Sentry DSN this build reports to (SENTRY_DSN at build time); empty in a build without one. */
+declare const __OYA_SENTRY_DSN__: string;
 import { MediaPermissions } from './app/media-permissions.ts';
+import { NotificationPermissions } from './app/notification-permissions.ts';
+import { CallGuard } from './app/call-guard.ts';
 import { ScreenShare } from './app/screen-share.ts';
-import { ScreenPicker } from './screen-share/index.ts';
+import { ScreenPicker, ShareIndicator } from './screen-share/index.ts';
 import { SitePermissionStore } from './app/site-permissions.ts';
 import { JsonFile } from './app/json-file.ts';
 import { SessionTabs } from './tabs/session-tabs.ts';
-import { SESSION_TABS_FILE } from './tabs/constants.ts';
+import { SESSION_TABS_FILE, TAB_HEALTH_FILE } from './tabs/constants.ts';
+import { TabHealthLog } from './tabs/tab-health.ts';
+import { WindowBounds } from './shell/window-bounds.ts';
+import { WINDOW_BOUNDS_FILE } from './shell/constants.ts';
+import { Downloads, DownloadBubble, DOWNLOADS_FILE, closeDownloadOnlyTab, personMayUse } from './downloads/index.ts';
 import { ExternalApps } from './app/external-apps.ts';
 import { Notifications } from './notifications/index.ts';
 import type { AppServices } from './app/services.ts';
 import { ConfigStore } from './app/config-store.ts';
 import { Persona } from './app/persona.ts';
 import { DeepLinks } from './app/deep-links.ts';
+import { DesktopSignIn } from './connection/desktop-sign-in.ts';
+import { ModelSettings } from './connection/model-settings.ts';
+import { AgentLauncher } from './local-mcp/index.ts';
 import { Boot } from './app/boot.ts';
 import { Lifecycle } from './app/lifecycle.ts';
 import { Updater } from './app/updater.ts';
@@ -50,8 +63,15 @@ import {
 } from './app/constants.ts';
 import { DesktopDialogs, dialogPresenter } from './dialogs/index.ts';
 import { World, useFramePages, useStockWorld } from './native/index.ts';
+import {
+  useDebugChannel,
+  useDebugApplication,
+  useNativeMouse,
+  inspectDebugMouseSurface,
+} from './browser-debug/index.ts';
 import { Observer } from './observe/observer.ts';
 import { DesktopControl } from './control/control-state.ts';
+import { Translator } from './translate/index.ts';
 import { AgentTab } from './control/agent-tab.ts';
 import { CookieSync, cookieSyncMark } from './sync/cookie-sync.ts';
 import { Routines } from './routines/routines.ts';
@@ -63,8 +83,11 @@ import { CdpRelay } from './connection/cdp-relay.ts';
 import { ControlSocket } from './connection/socket.ts';
 import { CommandRunner } from './connection/commands.ts';
 import { Mirror } from './mirror/mirror.ts';
+import { LibraryImport } from './mirror/index.ts';
 import { ChatgptAuth, Onboarding } from './chatgpt/index.ts';
+import { ChatTabs } from './connection/chat-tabs.ts';
 import { BrowserWindows } from './windows/index.ts';
+import { IncognitoSession } from './incognito/index.ts';
 import { type AnalysisResult } from './shell/control-shield.ts';
 import type { ActionParams } from './shell/narration.ts';
 import { BrowsingLibrary } from './library/index.ts';
@@ -103,9 +126,23 @@ process.on('unhandledRejection', (reason) => {
   console.error('[oya] Unhandled rejection:', (reason as Error | undefined)?.message || reason);
 });
 
+// Error reporting first, so a failure anywhere after this reaches us (off without a DSN, and when governed).
+const reportsErrors = startSentry(SentryMain, {
+  dsn: __OYA_SENTRY_DSN__,
+  env: process.env,
+  release: app.getVersion(),
+  shellSession: () => electron.session.defaultSession,
+});
+
+/**
+ * Widevine (DRM video: Netflix, Disney+) ships only in the castLabs Electron the desktop app is built on; the Linux
+ * engine has no `components`. Read at runtime so one build serves both.
+ */
+const widevine: Electron.Components | undefined = electron.components;
+
 // Apply telemetry + DNS leak prevention flags before app is ready
 if (!NATIVE_SIGNIN_TEST) {
-  applyTelemetryFlags(app);
+  applyTelemetryFlags(app, reportsErrors, Boolean(widevine));
   applyDNSLeakPrevention(app);
 }
 
@@ -114,10 +151,9 @@ for (const name of KEEP_RENDERING_SWITCHES) app.commandLine.appendSwitch(name);
 
 // Set dock icon on macOS (needed for dev mode, built app uses icon from package.json)
 //
-// icon_1024, not icon.png: the latter is the 6250x6250 master electron-builder
-// resizes at build time. Handing it to nativeImage decodes 156MB per
-// representation, and macOS makes several, it was 596MB of CG image data in
-// the main process, most of this app's memory, for a dock icon.
+// icon_1024, a fixed size: the icon.png that was here was once a 6250x6250 master,
+// and handing that to nativeImage decoded 156MB per representation (596MB of CG
+// image data in the main process, for a dock icon). Never point this at a master.
 /** The app's folder: the package root in development, the asar when packaged. Main runs bundled from out/main/. */
 const APP_DIR = app.getAppPath();
 if (process.platform === 'darwin') {
@@ -150,15 +186,25 @@ const ctx = {
   validationTabs: undefined,
 } as AppServices;
 ctx.config = new ConfigStore({ dir: () => app.getPath('userData'), safe: electron.safeStorage });
+ctx.incognito = new IncognitoSession(ctx);
 ctx.windows = new BrowserWindows(ctx);
 ctx.passkeys = new Passkeys(ctx);
 // Small per-state files beside config.json, named lazily: userData is reset before the app is ready.
 const userFile = (name: string) => () => path.join(app.getPath('userData'), name);
 ctx.sitePermissions = new SitePermissionStore(new JsonFile(userFile(SITE_PERMISSIONS_FILE)));
 ctx.mediaPermissions = new MediaPermissions(ctx);
+ctx.notificationPermissions = new NotificationPermissions(ctx);
+ctx.callGuard = new CallGuard(ctx);
 ctx.screenPicker = new ScreenPicker(ctx);
+ctx.shareIndicator = new ShareIndicator(ctx);
+// Every strip change re-sends the share chip, and drops a shared tab the moment it closes.
+ctx.windows.tabEvents.subscribe(() => ctx.shareIndicator!.tabsChanged());
 ctx.screenShare = new ScreenShare(ctx);
 ctx.sessionTabs = new SessionTabs(ctx, new JsonFile(userFile(SESSION_TABS_FILE)));
+ctx.windowBounds = new WindowBounds(ctx, new JsonFile(userFile(WINDOW_BOUNDS_FILE)));
+ctx.tabHealthLog = new TabHealthLog(ctx, new JsonFile(userFile(TAB_HEALTH_FILE)));
+// A GPU or audio process that dies blanks pages or stops their sound with no tab event: the log keeps it.
+app.on('child-process-gone', (_event, details) => ctx.tabHealthLog!.processGone(details));
 // Every strip change, from any window, schedules a save of the session.
 ctx.windows.tabEvents.subscribe(() => ctx.sessionTabs!.changed());
 ctx.externalApps = new ExternalApps(ctx);
@@ -167,7 +213,7 @@ ctx.notifications = new Notifications({
   changed: () => ctx.shell.send('notifications-changed', null),
 });
 ctx.dialogs = new DesktopDialogs(
-  () => ctx.control.snapshot().interactive,
+  (page) => (ctx.agentTab ? personMayUse(ctx, page) : ctx.control.snapshot().interactive),
   dialogPresenter(ctx),
   (message, url) => ctx.notifications.add(message, url),
 );
@@ -177,30 +223,87 @@ electron.ipcMain.on(STOCK_PERSONA.CHANNEL, (event) => {
 });
 useFramePages((frame) => electron.webContents.fromFrame(frame as Electron.WebFrameMain) ?? undefined);
 useStockWorld(electron.ipcMain);
+useDebugChannel(electron.ipcMain);
+useDebugApplication({
+  name: () => electron.app.getName(),
+  version: () => electron.app.getVersion(),
+  engine: () => process.versions.electron,
+});
+useNativeMouse(
+  (view) => {
+    const window = electron.BrowserWindow.fromWebContents(view.webContents);
+    if (!window || window.isDestroyed()) throw Error('The owned Oya window is no longer available.');
+    return {
+      window,
+      ...inspectDebugMouseSurface(window, view, ctx.shield?.view ?? null),
+      activate: () => electron.app.focus({ steal: true }),
+    };
+  },
+  path.resolve(__dirname, '../native/owned-pointer.node'),
+);
+
 ctx.workers = new WorkerCoverage(ctx, () => app.getPath('userData'));
 ctx.persona = new Persona(ctx);
 app.once('will-quit', () => ctx.persona.disposeStorage());
 ctx.library = new BrowsingLibrary(ctx);
+ctx.libraryImport = new LibraryImport(ctx);
 ctx.library.changed = () => announceBookmarks(ctx);
+ctx.downloads = new Downloads(ctx, new JsonFile(userFile(DOWNLOADS_FILE)));
+ctx.downloadBubble = new DownloadBubble(ctx);
+ctx.downloads.changed = () => (announceBookmarks(ctx), ctx.downloadBubble.announce());
+ctx.downloads.listedFrom = (id, contents) => ctx.downloadBubble.began(id, contents);
+ctx.downloads.started = (contents) => closeDownloadOnlyTab(ctx, contents);
+ctx.downloads.mayAutoSave = (contents) => personMayUse(ctx, contents);
 ctx.recorder = new Recorder(ctx);
 ctx.socket = new ControlSocket(ctx);
 ctx.commands = new CommandRunner(ctx);
 ctx.deepLinks = new DeepLinks(ctx);
+ctx.desktopSignIn = new DesktopSignIn(ctx);
+ctx.modelSettings = new ModelSettings(ctx);
+app.once('will-quit', () => ctx.modelSettings.cancel());
+ctx.agentLauncher = new AgentLauncher(electron.shell);
+app.once('will-quit', () => ctx.agentLauncher.dispose());
+app.once('will-quit', () => ctx.desktopSignIn.cancel());
 ctx.routines = new Routines(ctx);
+ctx.translation = new Translator(ctx, () => ctx.windows?.each((scope) => scope.tabs.sendTabList()));
 ctx.world = new World({ analyzerScript, worldName: ISOLATED_WORLD });
-ctx.agentTab = new AgentTab(ctx, () =>
+ctx.agentTab = new AgentTab(ctx, () => {
+  ctx.passkeys.sync();
+  ctx.dialogs.controlChanged();
+  // A claim takes the tab from the person: its translation is undone before the agent reads it.
+  void ctx.translation.sync().catch(() => console.warn('[translation] original page restoration required'));
   ctx.windows?.each((scope) => {
     scope.shield.sync();
+    scope.findBar.sync();
     scope.tabs.sendTabList();
-  }),
-);
+  });
+});
+/**
+ * Runs each control-change step on its own. One that threw (a tab gone mid-update) used to skip the
+ * shield after it and fail the server message that carried the change, which ended the session.
+ */
+function eachAlone(steps: Array<() => void>): void {
+  for (const step of steps) {
+    try {
+      step();
+    } catch (error) {
+      console.error('[control] a control-change step failed:', error);
+    }
+  }
+}
+/** Keeps each chat in flight in its tab across a dropped socket. */
+const chatTabs = new ChatTabs(ctx);
 ctx.control = new DesktopControl({
   send: (message) => ctx.socket.send(message),
-  changed: (state) => {
-    ctx.agentTab.sync(state);
-    ctx.dialogs.controlChanged();
-    ctx.shield.controlChanged(state);
-  },
+  changed: (state) =>
+    eachAlone([
+      () => (chatTabs.note(), ctx.agentTab.sync(state), chatTabs.restore()),
+      () => ctx.passkeys.sync(),
+      () => void ctx.translation.sync().catch(() => console.warn('[translation] original page restoration required')),
+      () => ctx.dialogs.controlChanged(),
+      () => ctx.shield.controlChanged(state),
+      () => ctx.windows?.each((scope) => scope.findBar.sync()),
+    ]),
 });
 ctx.cookies = new CookieSync({
   mark: cookieSyncMark(ctx),
@@ -224,15 +327,21 @@ ctx.relay = new CdpRelay({
 ctx.mirror = new Mirror(ctx);
 ctx.chatgpt = new ChatgptAuth(ctx);
 ctx.onboarding = new Onboarding(ctx);
+app.once('will-quit', () => ctx.onboarding.reset());
 ctx.stream = new LiveStream(ctx);
 ctx.actions = new PageDriver({
   config: ctx.config,
   navigate: (url) => ctx.tabs.navigateActive(url),
   // The agent's own tab while control is scoped to it; the active one otherwise.
   getActiveView: () => ctx.agentTab.view(),
+  diagnosticGuard: (view) => {
+    if (ctx.agentTab.view() !== view || ctx.control.snapshot().interactive)
+      throw Error('Browser lane or control ownership changed');
+  },
   pullCookiesFor: (url) => ctx.cookies.pullCookiesFor(url),
   injectScripts: (view) => ctx.protection.injectScripts(view),
-  worldEval: <T>(view: Parameters<World['evaluate']>[0], expression: string) => ctx.world.evaluate<T>(view, expression),
+  worldEval: <T>(view: Parameters<World['evaluate']>[0], expression: string, frame?: WebFrameMain) =>
+    ctx.world.evaluate<T>(view, expression, { frame }),
   sendResult: (id, ok, data, error, code) => ctx.commands.sendResult(id, ok, data, error, code),
   createTab: (url, activate) => ctx.agentTab.opened(ctx.tabs.createTab(url, activate && ctx.agentTab.following())),
   closeTab: (id) => ctx.tabs.closeTab(id),
@@ -266,7 +375,11 @@ if (NATIVE_SIGNIN_TEST) {
   registerIpc(ctx);
 
   app.whenReady().then(async () => {
+    // Installs the Widevine module on first launch, in the background: boot never waits on Google's servers.
+    widevine?.whenReady().catch((error: unknown) => console.error('[oya] Widevine install failed:', error));
     configurePasskeys(app, __OYA_WEBAUTHN_GROUP__);
+    // Shutdown and logout arrive here before the quit, so no call dialog ever holds them up.
+    electron.powerMonitor.on('shutdown', () => ctx.callGuard.shutdown());
     await new Boot(ctx).run();
     startAppNativeCdp(ctx, nativeListener);
     ctx.localMcp = await startLocalMcp(ctx);

@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { PanelLayout } from '../../../../src/main/shell/layout.ts';
 import { mainCtx, FakeBrowserView } from '../../support/main-ctx.cjs';
 import { shellLayout } from '../../../../src/main/shell/shell-layout.ts';
-import { BOOKMARKS_BAR_HEIGHT, CHROME_HEIGHT } from '../../../../src/main/shell/constants.ts';
+import { BOOKMARKS_BAR_HEIGHT, CHROME_HEIGHT, FIND_BAR_HEIGHT } from '../../../../src/main/shell/constants.ts';
 
 describe('PanelLayout', () => {
   let ctx: any, view: any;
@@ -33,6 +33,16 @@ describe('PanelLayout', () => {
     assert.equal(ctx.shell.sentOn('shell-layout')[0].chromeHeight, CHROME_HEIGHT);
   });
 
+  it('moves the page down by the find bar while it is open on the shown tab', () => {
+    ctx.findBar.height = () => FIND_BAR_HEIGHT;
+    ctx.layout.layoutActiveTab();
+    assert.equal(view.bounds.y, CHROME_HEIGHT + BOOKMARKS_BAR_HEIGHT + FIND_BAR_HEIGHT);
+    assert.equal(
+      ctx.shell.sentOn('shell-layout')[0].chromeHeight,
+      CHROME_HEIGHT + BOOKMARKS_BAR_HEIGHT + FIND_BAR_HEIGHT,
+    );
+  });
+
   it('replays the open interaction state with geometry after shell load or resize', () => {
     ctx.layout.reveal();
     ctx.layout.layoutActiveTab();
@@ -45,6 +55,32 @@ describe('PanelLayout', () => {
     const snapshot = ctx.shell.sentOn('shell-layout').at(-1);
     assert.equal(snapshot.panelOpen, false);
     assert.ok(snapshot.progress > 0);
+  });
+
+  it('a page in HTML full screen covers the whole window, and returns below the toolbar when it leaves', () => {
+    ctx.shell.window.fullScreen = true;
+    ctx.layout.setFullScreen(view.webContents, true);
+    assert.deepEqual(view.bounds, { x: 0, y: 0, width: 1280, height: 800 });
+    ctx.layout.setFullScreen(view.webContents, false);
+    assert.deepEqual(view.bounds, shellLayout(1280, 800, 0, 360, CHROME_HEIGHT + BOOKMARKS_BAR_HEIGHT).page);
+  });
+
+  it('gives the toolbar back when the window leaves full screen while the page is still in it', () => {
+    ctx.shell.window.fullScreen = true;
+    ctx.layout.setFullScreen(view.webContents, true);
+    ctx.shell.window.fullScreen = false;
+    ctx.layout.layoutActiveTab();
+    assert.deepEqual(view.bounds, shellLayout(1280, 800, 0, 360, CHROME_HEIGHT + BOOKMARKS_BAR_HEIGHT).page);
+  });
+
+  it('forgets a full-screen page once the window leaves full screen, so it never hides the toolbar again', () => {
+    ctx.shell.window.fullScreen = true;
+    ctx.layout.setFullScreen(view.webContents, true);
+    ctx.shell.window.fullScreen = false;
+    ctx.layout.windowLeftFullScreen();
+    ctx.shell.window.fullScreen = true;
+    ctx.layout.layoutActiveTab();
+    assert.deepEqual(view.bounds, shellLayout(1280, 800, 0, 360, CHROME_HEIGHT + BOOKMARKS_BAR_HEIGHT).page);
   });
 
   it('leaves the page alone outside browsing mode', () => {

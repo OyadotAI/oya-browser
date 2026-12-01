@@ -7,10 +7,9 @@ import { randomUUID } from 'crypto';
 import { authenticateToken, isShare, keyDigest, onKeyRevoked } from '../../auth/service.ts';
 import { dropBrowser } from '../lifecycle/fleet.ts';
 import { registry } from '../registry.ts';
-import { destroyMcpServer } from '../../../mcp/server.ts';
 import { container } from '../../../app/container.ts';
 import { Status } from '../../../platform/http-status.ts';
-import { failPending } from './commands.ts';
+import { releaseBrowser } from './release.ts';
 import { CloseCode, KEY_HINT_CHARS, MAX_CLOSE_REASON } from './constants.ts';
 
 /** A revoked key's browsers are dropped at once; they are refused if they dial back. */
@@ -45,20 +44,25 @@ export interface Admitted {
   browserId: string;
 }
 
-/** Checks the server is accepting and the key and browser id are the caller's; replaces a stale socket. */
+/** Checks the server is accepting and resolves the caller's key and browser id. */
 export async function admit(msg): Promise<Admitted> {
   // Draining: finish what is in flight, accept nothing new, so an instance can restart without dropping sessions.
   if (registry.draining) throw new Rejection(CloseCode.DRAINING, 'Server draining', 'draining', 'server is draining');
   const apiKey = await keyFor(msg.api_key, msg.browser_id);
   const browserId = msg.browser_id || randomUUID();
-  const existing = registry.get(browserId);
-  if (existing && existing.apiKey !== apiKey) throw hijack(browserId);
-  if (existing) replaceSocket(browserId, existing);
   return { apiKey, browserId };
 }
 
+/** Refuses another tenant's browser id, or releases and closes a prior registered socket for the same key. */
+export function claimRegistered(browserId: string, apiKey: string) {
+  const existing = registry.get(browserId);
+  if (!existing) return;
+  if (existing.apiKey !== apiKey) throw hijack(browserId);
+  replaceSocket(browserId, existing);
+}
+
 /** Another tenant's browser id: refused, or any valid key could take over that browser. */
-const hijack = (browserId: string) =>
+export const hijack = (browserId: string) =>
   new Rejection(
     CloseCode.REJECTED,
     'browser_id registered to a different key',
@@ -99,14 +103,16 @@ const mayRegister = (principal, browserId: string) =>
 /** The end of a key, for the log. */
 const hint = (key?: string) => (key ? `…${String(key).slice(-KEY_HINT_CHARS)}` : '(none sent)');
 
-/** The same owner reconnected: the old socket's commands fail and it is closed. */
+/**
+ * The same owner reconnected: the old registration gives back everything it held, then its
+ * socket is closed. Released first, so the old socket's own close, whenever it comes, finds
+ * the browser no longer its own and releases nothing twice.
+ */
 function replaceSocket(browserId: string, existing) {
-  failPending(browserId, 'reconnected', 'Browser reconnected');
+  releaseBrowser(browserId, existing, 'reconnected');
   try {
     existing.ws.close(CloseCode.REPLACED, 'Replaced by new connection');
   } catch {}
-  registry.remove(browserId);
-  destroyMcpServer(browserId);
 }
 
 /**

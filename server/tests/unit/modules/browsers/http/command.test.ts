@@ -139,6 +139,30 @@ describe('chat', () => {
     }
   });
 
+  /** Runs one chat that stops at once (no steps allowed) with `extra` in its body; answers what reached the browser. */
+  async function sentBy(extra: object) {
+    const { registry } = await import('../../../../../src/modules/browsers/registry.ts');
+    const sent: any[] = [];
+    mock.method(registry, 'send', (id, message) => (sent.push([id, message.type]), true));
+    process.env.CHAT_MAX_ITERATIONS = '0';
+    process.env.OPENAI_API_KEY = 'sk-test';
+    try {
+      await talk({ messages: [{ role: 'user', content: 'Task' }], ...extra });
+    } finally {
+      delete process.env.CHAT_MAX_ITERATIONS;
+      delete process.env.OPENAI_API_KEY;
+    }
+    return sent.filter(([, type]) => type === 'lane_end');
+  }
+
+  it('ends the lane it named for a chat, so a desktop frees that tab', async () => {
+    assert.deepEqual(await sentBy({}), [[B, 'lane_end']]);
+  });
+
+  it("never ends a lane the caller named: that lane is the caller's", async () => {
+    assert.deepEqual(await sentBy({ lane: 'tab-4' }), []);
+  });
+
   it('answers 422 llm_unconfigured before committing to a 200 when no model is configured', async () => {
     const res = await talk({ messages: [{ role: 'user', content: 'hi' }] });
     assert.equal(res.statusCode, 422);
@@ -175,6 +199,15 @@ describe('chat', () => {
     const res = await talk({ messages: [], data: { 'bad name': 'x' } });
     assert.equal(res.statusCode, 400);
     assert.match(res.body.error, /^data must map names/);
+  });
+
+  it('reads null data and secrets as none, as the Python SDK sends them', async () => {
+    const res = await talk({ messages: 'hi', data: null, secrets: null });
+    assert.deepEqual(
+      [res.statusCode, res.body],
+      [400, { error: 'messages array required' }],
+      'got past the data check',
+    );
   });
 
   it('refuses a schema that is not a JSON object', async () => {
@@ -273,6 +306,29 @@ describe('chat', () => {
     }
   });
 
+  /** The chat's answer when the model replies once with `reply`. */
+  async function answeredWith(reply: object) {
+    mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(reply), { status: 200 }));
+    stubControl();
+    process.env.OPENAI_API_KEY = 'sk-test';
+    try {
+      return JSON.parse((await talk({ messages: [{ role: 'user', content: 'go' }] })).ended);
+    } finally {
+      delete process.env.OPENAI_API_KEY;
+    }
+  }
+
+  it('the chat answer carries the run’s usage', async () => {
+    const message = { role: 'assistant', content: 'DONE: all good' };
+    const body = await answeredWith({ choices: [{ message }], usage: { prompt_tokens: 120, completion_tokens: 30 } });
+    assert.deepEqual(body.usage, { input: 120, output: 30 });
+  });
+
+  it('an answer whose model reported no tokens leaves usage out', async () => {
+    const body = await answeredWith({ choices: [{ message: { role: 'assistant', content: 'DONE: all good' } }] });
+    assert.equal('usage' in body, false);
+  });
+
   it('announces a chat that throws as run.failed with its error', async () => {
     mock.method(globalThis, 'fetch', async () => {
       throw new Error('network is off in tests');
@@ -326,6 +382,44 @@ describe('chat', () => {
     } finally {
       delete process.env.OPENAI_API_KEY;
     }
+  });
+
+  /** Chats on B while the first model call sees the caller hang up, then answers; returns the answer and the model calls made. */
+  async function hungUpChat(body: object) {
+    const res = new FakeResponse();
+    const reply = (content: string) =>
+      new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content } }] }));
+    const fetch = mock.method(globalThis, 'fetch', async () => {
+      res.emit('close');
+      return reply(fetch.mock.callCount() ? 'all done' : '');
+    });
+    process.env.OPENAI_API_KEY = 'sk-test';
+    const request = { params: { browserId: B }, body: { messages: [{ role: 'user', content: 'go' }], ...body } };
+    await chat(fakeRequest(request), res).finally(() => delete process.env.OPENAI_API_KEY);
+    return { text: JSON.parse(res.ended).text, calls: fetch.mock.callCount() };
+  }
+
+  it('a lane without a resume token still stops when the caller hangs up, as desktops already installed expect', async () => {
+    const { text, calls } = await hungUpChat({ lane: 'tab-1' });
+    assert.equal(text, STOPPED_TEXT);
+    assert.equal(calls, 1);
+  });
+
+  it('a lane with a resume token keeps running when the caller hangs up', async () => {
+    const { text, calls } = await hungUpChat({ lane: 'tab-1', resume: 'run-1' });
+    assert.notEqual(text, STOPPED_TEXT);
+    assert.ok(calls > 1);
+  });
+
+  it('a lane that is not a name is no run to resume: it stops on hang-up like any other chat', async () => {
+    const { text } = await hungUpChat({ lane: 'not a lane', resume: 'run-1' });
+    assert.equal(text, STOPPED_TEXT);
+  });
+
+  it('refuses a resume token that is not a short name', async () => {
+    const res = await talk({ messages: [{ role: 'user', content: 'go' }], lane: 'tab-1', resume: 'no spaces allowed' });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /resume/);
   });
 
   it('commits to 200 and reports a failed chat in the body', async () => {

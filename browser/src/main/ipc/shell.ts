@@ -74,7 +74,7 @@ export class ShellPageHandlers {
       if (allowed.includes(preferences[key])) ui[key] = preferences[key];
     this.deps.config.values.ui = ui;
     this.deps.config.save();
-    this.deps.shell.window?.setBackgroundColor(this.deps.shell.background());
+    this.deps.shell.repaint();
     return true;
   }
 }

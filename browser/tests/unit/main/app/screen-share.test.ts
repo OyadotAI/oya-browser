@@ -6,7 +6,7 @@
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ScreenShare } from '../../../../src/main/app/screen-share.ts';
-import { fixture as mediaFixture } from '../../support/media-fixture.ts';
+import { fixture as mediaFixture, details as audioDetails } from '../../support/media-fixture.ts';
 
 /** A screen share over the camera fixture: its gate, profile and store, plus a capturer and the macOS switch. */
 function fixture(platform = 'darwin') {
@@ -16,17 +16,81 @@ function fixture(platform = 'darwin') {
   const electron = f.deps.electron as any;
   electron.webContents = { fromFrame: (asked) => (asked === frame ? f.contents : null) };
   const picks = [];
-  const picker = { pick: async (...args) => (picks.push(args), { video: { id: 'screen:0', name: 'Screen 1' } }) };
+  const opened = [];
+  electron.shell = {
+    openExternal: async (url) => {
+      opened.push(url);
+    },
+  };
+  let probes = 0;
+  const picker = {
+    requestOSPermission: async () => {
+      probes++;
+    },
+    pick: async (...args) => (picks.push(args), { video: { id: 'screen:0', name: 'Screen 1' } }),
+  };
   electron.systemPreferences.getMediaAccessStatus = () => 'granted';
-  const share = new ScreenShare({ ...f.deps, mediaPermissions: f.service, screenPicker: picker } as any, platform);
+  const started = [];
+  const shareIndicator = { started: (...args) => started.push(args) };
+  const deps = { ...f.deps, mediaPermissions: f.service, screenPicker: picker, shareIndicator };
+  const share = new ScreenShare(deps as any, platform);
   const ses: any = {};
   let handler;
   ses.setDisplayMediaRequestHandler = (fn, opts) => ((handler = fn), (ses.opts = opts));
   share.install(ses);
   const request = (overrides = {}) =>
     new Promise((resolve) => handler({ frame, securityOrigin: 'https://call.test', ...overrides }, resolve));
-  return { ...f, frame, electron, ses, request, share, picker, picks };
+  return { ...f, frame, electron, ses, request, share, picker, picks, opened, probes: () => probes, started };
 }
+
+it('a saved screen grant waits for pending microphone OS consent before opening its own picker', async () => {
+  const f = fixture();
+  f.deps.sitePermissions.grant('persist:one', 'https://call.test', ['audio', 'screen']);
+  const pending = Promise.withResolvers<boolean>();
+  f.electron.systemPreferences.askForMediaAccess = () => pending.promise;
+  const audio = f.service.request(f.contents as any, audioDetails as any);
+  const screen = f.request();
+  await new Promise(setImmediate);
+  assert.deepEqual(f.picks, []);
+  pending.resolve(true);
+  assert.equal(await audio, true);
+  assert.ok(await screen);
+  assert.equal(f.picks.length, 1);
+  assert.deepEqual(f.prompts, [], 'saved permissions do not need another site prompt');
+});
+
+it('both queued screen callbacks retain their original document, profile and ownership', async () => {
+  for (const display of [false, true])
+    for (const revoke of [
+      (f) => f.contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false }),
+      (f) => (f.deps.persona.partitionName = () => 'persist:two'),
+      (f) => (f.state.interactive = false),
+      (f) => (f.state.destroyed = true),
+      (f) => (f.deps.tabs.getActiveView = () => null),
+      (f) => (f.deps.governance.configuration = {}),
+      (f) => (f.state.url = 'https://different.test'),
+    ]) {
+      const f = fixture();
+      const pending = Promise.withResolvers<boolean>();
+      const active = f.service.gate.locked(
+        () => true,
+        () => pending.promise,
+      );
+      const queued = display
+        ? f.request()
+        : f.share.request(
+            f.contents as any,
+            { isMainFrame: true, securityOrigin: 'https://call.test', mediaTypes: [] } as any,
+          );
+      revoke(f);
+      pending.resolve(true);
+      await active;
+      assert.equal(await queued, display ? null : false);
+      assert.deepEqual(f.prompts, []);
+      assert.deepEqual(f.picks, []);
+      assert.equal(f.deps.sitePermissions.has('persist:one', 'https://call.test', 'screen'), false);
+    }
+});
 
 it('requires top-frame screen consent on the native media preflight', async () => {
   const f = fixture();
@@ -79,12 +143,37 @@ it('Block answers null and remembers nothing', async () => {
   assert.equal(await f.request(), null);
   assert.equal(f.deps.sitePermissions.has('persist:one', 'https://call.test', 'screen'), false);
 });
-it('macOS Screen Recording denied explains once and answers null', async () => {
+it('macOS denial requests enumeration before explaining the specific setting, and refuses capture', async () => {
   const f = fixture();
   f.electron.systemPreferences.getMediaAccessStatus = () => 'denied';
   assert.equal(await f.request(), null);
   assert.equal(await f.request(), null);
-  assert.equal(f.prompts.filter((p) => /System Settings/.test(p.detail)).length, 1);
+  assert.equal(f.probes(), 2);
+  assert.equal(f.picks.length, 0);
+  assert.equal(f.prompts.filter((p) => /Screen & System Audio Recording/.test(p.detail)).length, 1);
+  assert.deepEqual(f.opened, ['x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture']);
+});
+
+it('first-time native enumeration may grant access and proceed to an explicit source choice', async () => {
+  const f = fixture();
+  f.electron.systemPreferences.getMediaAccessStatus = () => 'denied';
+  f.picker.requestOSPermission = async () => {
+    f.electron.systemPreferences.getMediaAccessStatus = () => 'granted';
+  };
+  assert.ok(await f.request());
+  assert.equal(f.picks.length, 1);
+  assert.deepEqual(f.opened, []);
+});
+
+it('navigation while macOS asks for access cannot grant the replacement document', async () => {
+  const f = fixture();
+  f.electron.systemPreferences.getMediaAccessStatus = () => 'denied';
+  f.picker.requestOSPermission = async () => {
+    f.contents.emit('did-start-navigation', { isMainFrame: true, isSameDocument: false });
+  };
+  assert.equal(await f.request(), null);
+  assert.deepEqual(f.picks, []);
+  assert.deepEqual(f.opened, []);
 });
 it('a page that navigated during the dialog gets null', async () => {
   const f = fixture();
@@ -107,6 +196,13 @@ it('cancelling the picker never falls back to an automatic screen', async () => 
   const f = fixture();
   f.picker.pick = async () => null;
   assert.equal(await f.request(), null);
+  assert.equal(f.service.gate.inCall(f.contents as any), false, 'a cancelled picker is not a call');
+});
+
+it('a chosen screen source marks the tab in a call', async () => {
+  const f = fixture();
+  await f.request();
+  assert.equal(f.service.gate.inCall(f.contents as any), true);
 });
 
 it('refuses a screen source if control, document or profile changes during capture selection', async () => {
@@ -122,4 +218,24 @@ it('refuses a screen source if control, document or profile changes during captu
     };
     assert.equal(await f.request(), null);
   }
+});
+
+it('a prior microphone denial does not suppress Screen Recording recovery', async () => {
+  const f = fixture();
+  await f.service.gate.osDenied(f.contents as any, () => true, { device: 'audio', status: 'denied' });
+  f.opened.length = 0;
+  f.electron.systemPreferences.getMediaAccessStatus = () => 'denied';
+  assert.equal(await f.request(), null);
+  assert.equal(f.opened.length, 1);
+});
+
+it('an approved share is reported to the indicator; a cancelled or revoked one is not', async () => {
+  const f = fixture();
+  await f.request();
+  assert.deepEqual(f.started, [[{ id: 'screen:0', name: 'Screen 1' }, f.contents]]);
+  f.picker.pick = async () => null;
+  await f.request();
+  f.picker.pick = async () => ((f.state.interactive = false), { video: { id: 'screen:0' } });
+  await f.request();
+  assert.equal(f.started.length, 1);
 });

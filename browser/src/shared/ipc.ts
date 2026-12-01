@@ -11,16 +11,104 @@ import type { LibraryAction, LibraryPresentation } from './library.ts';
 /** A value the main process sends as it is; its shape is owned by the feature that reads it. */
 export type Payload = Record<string, unknown>;
 
+/** An offline browser source exposes selectable profiles, never filesystem paths. */
+export interface LibraryImportSource {
+  /** Validated source identifier. */
+  id: string;
+  /** Browser name shown before consent. */
+  name: string;
+  /** Signed-in sessions require a separate supported import. */
+  sessions: boolean;
+  /** Profiles available for an explicit selection. */
+  profiles: {
+    /** Opaque directory identifier checked again by main. */ id: string;
+    /** User-visible profile name. */ name: string;
+  }[];
+}
+
+/** Local library additions and safe warnings; cookie transfer is never implied. */
+export interface LibraryImportResult {
+  /** New bookmarks retained after validation and deduplication. */
+  bookmarks: number;
+  /** New history addresses retained under the local history limit. */
+  history: number;
+  /** Read failures affecting only part of the selected profile. */
+  warnings: string[];
+}
+
 /** How the person asked to connect ChatGPT on first run. */
 export interface ConnectChatgptOptions {
   /** Bring in the default browser's logins once connected. */
   importLogins: boolean;
 }
 
+/** What the first-run key route sends: the email the Oya key is made from and the Gemini key. */
+export interface ConnectGeminiOptions extends ConnectChatgptOptions {
+  /** The person's email. */
+  email: string;
+  /** Their Gemini API key. */
+  key: string;
+}
+
 /** The fields every failed call answers with. */
 export interface Failure {
   /** What went wrong, in words for the person. */
   error?: string;
+}
+
+/** The address bar's translate chip for one tab, as main/translate sets it. */
+export interface TabTranslation {
+  /** Offered, running, done (in whole or in part), or failed. */
+  state: 'offer' | 'confirming' | 'translating' | 'translated' | 'partial' | 'failed';
+  /** The page's declared language tag, '' when it declared none. */
+  lang: string;
+  /** The person's language tag (the OS's, never the persona's). */
+  target: string;
+  /** Why it failed. */
+  error?: TranslateFailure;
+  /** Main-owned consent scope; the renderer can only confirm its opaque id. */
+  confirmation?: {
+    /** Identifies the exact pending document confirmation. */
+    id: string;
+    /** Origin disclosed before page text leaves the browser. */
+    origin: string;
+    /** Further pages covered by consent; zero for unknown source language. */
+    pages: number;
+  };
+}
+
+/** Why a translation failed. */
+export interface TranslateFailure {
+  /** The code the chip's words are looked up by (signed_out, llm_quota, …). */
+  code: string;
+  /** The server's own message. */
+  message: string;
+}
+
+/** A save's rename step: the playbook it renamed, or found gone (and so saved anew). */
+export interface SaveRename {
+  /** The name the playbook had. */
+  from: string;
+  /** It was no longer on the server, so nothing was renamed and the save made a new playbook. */
+  missing?: boolean;
+}
+
+/** A rename the server refused, so nothing was saved. */
+export interface SaveRefusal {
+  /** The name the playbook still has. */
+  from: string;
+  /** The server's status, when it answered (409: the new name is taken). */
+  status?: number;
+  /** The server did not answer in time, so whether it renamed is unknown. */
+  timedOut?: boolean;
+}
+
+/** What saving a recording answers besides the server's body: whether a rename happened, or why it refused. */
+export interface SaveResult extends Failure {
+  /** Set only once the server confirmed the rename (or said the old playbook was gone). */
+  renamed?: SaveRename;
+  /** The rename the server refused; nothing was saved. */
+  renameFailed?: SaveRefusal;
 }
 
 /** One open tab, as the tab strip draws it. */
@@ -34,7 +122,7 @@ export interface TabSummary {
   /** Whether the tab shows the start page. */
   home: boolean;
   /** Local collection drawn by the shell, never inside the website view. */
-  collection?: 'bookmarks' | 'history';
+  collection?: import('./library.ts').LibraryKind;
   /** The page's icon as a data URL, once fetched. */
   favicon: string | null;
   /** Whether this is the tab on screen. */
@@ -43,6 +131,8 @@ export interface TabSummary {
   pinned?: boolean;
   /** Whether the agent drives this tab; the strip marks it while the agent works. */
   agent?: boolean;
+  /** Whether a call is capturing this tab, so the strip rings its icon. */
+  sharing?: boolean;
   /** Whether the page is loading. */
   loading?: boolean;
   /** Why the last load failed, if it did. */
@@ -51,6 +141,37 @@ export interface TabSummary {
   canGoBack?: boolean;
   /** Whether Forward has somewhere to go. */
   canGoForward?: boolean;
+  /** The translate chip's state; absent when there is nothing to offer or the person may not translate. */
+  translation?: TabTranslation;
+}
+
+/** A tab carried in another window over this window's strip, which opens a gap for it at `x`. */
+export interface IncomingTab {
+  /** The tab's id in the main process. */
+  id: number;
+  /** The page's title. */
+  title: string;
+  /** The page's icon as a data URL, once fetched. */
+  favicon: string | null;
+  /** Whether it shows the start page, which draws the Oya mark. */
+  home: boolean;
+  /** The pointer's x in this window's content pixels. */
+  x: number;
+}
+
+/**
+ * The live tab share the toolbar chip names: the most recent one whose calling tab
+ * still exists. Hosts only, never a full address; null for a page that is not a website.
+ */
+export interface ShareChip {
+  /** The tab being captured. */
+  sharedTabId: number;
+  /** The tab whose page asked to capture it. */
+  callTabId: number;
+  /** The shared tab's web host, or null. */
+  shared: string | null;
+  /** The calling tab's web host, or null. */
+  call: string | null;
 }
 
 /** A rectangle in window pixels. */
@@ -83,6 +204,24 @@ export interface ShellLayout {
   chromeHeight: number;
   /** The page's bounds in the window. */
   page: Bounds;
+}
+
+/** The find bar on the shown tab (src/main/shell/find-bar.ts): whether it is open, and the count to show. */
+export interface FindBarState {
+  /** Whether the bar shows. */
+  open: boolean;
+  /** Which match is selected, from 1; 0 when there is none. */
+  active: number;
+  /** How many matches the page has, or null before any search (no count is shown). */
+  total: number | null;
+}
+
+/** The shown tab's zoom (src/main/shell/page-zoom.ts), for the address bar's chip. */
+export interface PageZoom {
+  /** The zoom as a percentage; 100 is actual size, and hides the chip. */
+  percent: number;
+  /** A person just zoomed: a screen reader says the new size. A tab switch or a new page says nothing. */
+  announce: boolean;
 }
 
 /** Who drives the browser (src/main/control/control-state.ts `snapshot()`). */
@@ -174,6 +313,10 @@ export interface LocalAgent {
   name: string;
   /** Whether its config lists Oya. */
   connected: boolean;
+  /** Native executable or editor application was found, rather than a settings directory. */
+  installed?: boolean;
+  /** This detected installation has a supported native launch adapter. */
+  launchable?: boolean;
 }
 
 /** An account this browser signed out of, as the welcome screen offers it (never its key). */
@@ -235,24 +378,60 @@ export interface ShellCalls {
   makeDefaultBrowser(): Promise<void>;
   /** First run: signs in with ChatGPT (making this browser's Oya key when it has none) and connects; importLogins brings in the default browser's logins. */
   connectChatgpt(options: ConnectChatgptOptions): Promise<Payload & Failure>;
+  /** First run without ChatGPT: makes this browser's Oya key from an email when it has none, and puts the project on a Gemini key. */
+  connectGemini(options: ConnectGeminiOptions): Promise<Payload & Failure>;
+  /** Opens Google's page for a free Gemini API key in the system browser. */
+  openGeminiKeys(): Promise<void>;
   /** Where each first-run step stands: ChatGPT, logins, default browser, and the claim link. */
   onboardingStatus(): Promise<Payload>;
+  /** Holds first-run setup open while a chosen connection is authenticated. */
+  beginOnboarding(): Promise<void>;
+  /** App-owned authentication returns once, without accepting an untrusted destination. */
+  startDesktopSignIn(): Promise<Payload & Failure>;
+  /** Bind an in-memory provider draft to its intended workspace before login. */
+  beginTechnicalModel(): Promise<void>;
+  /** Tests only the configured workspace's own selected provider key, with no browser task. */
+  testModelKey(provider: string): Promise<Payload & Failure>;
+  /** Cancels the pending provider attempt without abandoning the setup screen. */
+  cancelOnboardingAttempt(): Promise<void>;
+  /** Opens fixed installation or authentication documentation without accepting arbitrary URLs. */
+  openSetupHelp(topic: 'claude-install' | 'claude-auth'): Promise<void>;
+  /** Lists offline library sources and their profiles without returning local paths. */
+  libraryImportSources(): Promise<LibraryImportSource[]>;
+  /** Adds one explicitly selected source profile to the current local browsing library. */
+  importLibrary(source: string, profile: string): Promise<LibraryImportResult>;
   /** Ends the first-run checklist and opens the start page. */
   finishOnboarding(): Promise<void>;
   /** Opens the page where the person turns this browser's key into an Oya account. */
   openClaim(): Promise<void>;
   /** Opens local bookmarks and browsing history. */
-  showLibrary(kind?: 'bookmarks' | 'history'): Promise<void>;
+  showLibrary(kind?: import('./library.ts').LibraryKind): Promise<void>;
   /** Reads only the active local collection in the current profile. */
   readLibrary(tabId: number): Promise<LibraryPresentation>;
   /** Changes an existing saved page after checking this tab and profile. */
   libraryAction(tabId: number, action: LibraryAction, url?: string): Promise<LibraryPresentation | void>;
+  /** Opens a saved download, or shows it in its folder, by id (the toolbar's download chip). */
+  downloadAction(id: string, action: DownloadAction): Promise<void>;
   /** The bookmarks bar: whether it shows, and the bookmarks on it. */
   bookmarksBar(): Promise<Payload>;
   /** Shows or hides the bookmarks bar. */
   setBookmarksBar(shown: boolean): Promise<void>;
   /** Bookmarks the page in the shown tab, or removes its bookmark (the toolbar's star, Cmd/Ctrl+D). */
   toggleBookmark(): Promise<void>;
+  /** Translates the tab's page into the person's language with the project's model (the translate chip). */
+  translatePage(tabId: number): Promise<void>;
+  /** Confirms only the exact main-owned document and scope the dialog displayed. */
+  confirmTranslation(tabId: number, id: string): Promise<void>;
+  /** Stops a translation, or undoes one, and shows the page's own text. */
+  showOriginal(tabId: number): Promise<void>;
+  /** Searches the shown page for `text` as the person types; empty text clears the highlights. */
+  findInPage(text: string): Promise<void>;
+  /** Moves to the next (`forward`) or previous match of the current search. */
+  findStep(forward: boolean): Promise<void>;
+  /** Closes the find bar, clears its highlights and gives the keyboard back to the page. */
+  closeFind(): Promise<void>;
+  /** Puts the shown page back to actual size (the address bar's zoom chip); refused while an agent holds it. */
+  resetZoom(): Promise<void>;
   /** Confirms handoff when the person interacts with an agent-owned page. */
   requestTakeover(): Promise<void>;
   /** Lists, manages, imports, exports, and runs project playbooks on this browser. */
@@ -281,7 +460,11 @@ export interface ShellCalls {
   /** Accounts this browser signed out of, without their keys. */
   savedAccounts(): Promise<SavedAccountView[]>;
   /** The coding agents on this computer, and which list Oya. */
-  localAgents(): Promise<LocalAgent[]>;
+  localAgents(all?: boolean): Promise<LocalAgent[]>;
+  /** Opens only a detected, allowlisted agent; never submits a task. */
+  openAgent(id: string): Promise<Failure>;
+  /** Copies only the public fixed browser test prompt. */
+  copyAgentTest(id: string): Promise<void>;
   /** Adds Oya's MCP port to an agent; answers the list as it now stands. */
   connectAgent(id: string): Promise<LocalAgent[]>;
   /** Takes Oya's MCP port out of an agent; answers the list as it now stands. */
@@ -322,6 +505,8 @@ export interface ShellCalls {
   newTab(url?: string): Promise<number>;
   /** Open a full browser window in the same profile. */
   newWindow(): Promise<void>;
+  /** Open an incognito window: the shared throwaway session, out of history, restore and agents' reach. */
+  newIncognitoWindow(): Promise<void>;
   /** Move this shell's live tab into another window or a new window at the pointer. */
   detachTab(id: number): Promise<void>;
   /** Begin native drag feedback for a tab owned by this shell. */
@@ -332,6 +517,8 @@ export interface ShellCalls {
   closeTab(id: number): Promise<void>;
   /** Shows a tab. */
   activateTab(id: number): Promise<void>;
+  /** Shows the tab of the call sharing a tab, in whichever window holds it; main knows which, so the shell names none. */
+  goToShareCall(): Promise<void>;
   /** Moves a tab in the strip. */
   moveTab(id: number, toIndex: number): Promise<unknown>;
   /** Opens a tab's right-click menu. */
@@ -342,8 +529,8 @@ export interface ShellCalls {
   startRecording(): Promise<unknown>;
   /** Stops recording. */
   stopRecording(): Promise<unknown>;
-  /** Saves the recording as a playbook. */
-  saveRecording(name: string, description?: string): Promise<unknown>;
+  /** Saves the recording as a playbook: under a new name it renames the one it was saved as, unless `asCopy`. */
+  saveRecording(name: string, description?: string, asCopy?: boolean): Promise<unknown>;
   /** Sets the workspace panel width. */
   resizeDevPanel(width: number): Promise<void>;
   /** The active page's HTML and markdown. */
@@ -357,7 +544,7 @@ export interface ShellCalls {
   /** Stops the running chat. */
   stopChat(tabId?: number): Promise<void>;
   /** The project's model and whether it has a key. */
-  modelStatus(): Promise<Payload>;
+  modelStatus(requireCatalog?: boolean): Promise<Payload>;
   /** Saves the project's model provider and key. */
   saveModelKey(choice: Payload): Promise<Payload & Failure>;
   /** Starts Sign in with ChatGPT for the project, in the system browser. */
@@ -393,6 +580,23 @@ export interface ShellCalls {
   /** Quits and installs the downloaded update. */
   installUpdate(): Promise<void>;
 }
+
+/** What a window's download chip shows: the latest download started from its pages, and the totals of those running. */
+export interface DownloadBubbleState {
+  /** The newest download from this window, in the profile on screen; null when there is none to show. */
+  latest: import('./library.ts').DownloadEntry | null;
+  /** How many of this window's downloads are still running. */
+  running: number;
+  /** Bytes saved so far across the running ones. */
+  received: number;
+  /** Their total size, or null when any of them did not say. */
+  total: number | null;
+  /** Whether the window is focused: a finished chip waits for the person to look. */
+  focused: boolean;
+}
+
+/** What the download chip can do with a saved file, by id. */
+export type DownloadAction = 'open' | 'reveal';
 
 /** Every event the shell page hears, with its payload. */
 export interface ShellEvents {
@@ -432,8 +636,18 @@ export interface ShellEvents {
   onViewSource: PageSource;
   /** The tab list changed. */
   onTabsUpdated: TabSummary[];
+  /** A tab carried in another window hovers this strip (null once it leaves). */
+  onTabIncoming: IncomingTab | null;
+  /** A tab share started, moved or ended (null). */
+  onShareChip: ShareChip | null;
   /** The bookmarks bar changed: shown or hidden, or a bookmark added or removed. */
   onBookmarksBar: Payload;
+  /** The find bar opened, closed, or has a new count. */
+  onFindBar: FindBarState;
+  /** This window's download chip changed: a download started, moved on or ended here. */
+  onDownloadBubble: DownloadBubbleState;
+  /** The shown tab's zoom: a person zoomed, the tab switched, or the page went to another site. */
+  onPageZoom: PageZoom;
   /** The routines or their runs changed. */
   onRoutinesChanged: Payload;
   /** The server stored the profile. */
@@ -471,7 +685,17 @@ export const CALL_CHANNELS = {
   addressSuggestions: 'address-suggestions',
   makeDefaultBrowser: 'make-default-browser',
   connectChatgpt: 'connect-chatgpt',
+  connectGemini: 'connect-gemini',
+  openGeminiKeys: 'open-gemini-keys',
   onboardingStatus: 'onboarding-status',
+  beginOnboarding: 'begin-onboarding',
+  startDesktopSignIn: 'start-desktop-sign-in',
+  testModelKey: 'test-model-key',
+  beginTechnicalModel: 'begin-technical-model',
+  cancelOnboardingAttempt: 'cancel-onboarding-attempt',
+  openSetupHelp: 'open-setup-help',
+  libraryImportSources: 'library-import-sources',
+  importLibrary: 'import-library',
   finishOnboarding: 'finish-onboarding',
   openClaim: 'open-claim',
   getConfig: 'get-config',
@@ -489,6 +713,8 @@ export const CALL_CHANNELS = {
   savedAccounts: 'saved-accounts',
   /** The coding agents on this computer, and which list Oya. */
   localAgents: 'local-agents',
+  openAgent: 'open-agent',
+  copyAgentTest: 'copy-agent-test',
   /** Adds Oya's MCP port to an agent. */
   connectAgent: 'connect-agent',
   /** Takes Oya's MCP port out of an agent. */
@@ -529,14 +755,30 @@ export const CALL_CHANNELS = {
   showLibrary: 'show-library',
   readLibrary: 'read-library',
   libraryAction: 'library-action',
+  downloadAction: 'download-action',
   /** The bookmarks bar: whether it shows, and the bookmarks on it. */
   bookmarksBar: 'bookmarks-bar-state',
   /** Shows or hides the bookmarks bar. */
   setBookmarksBar: 'set-bookmarks-bar',
   /** Bookmarks the page in the shown tab, or removes its bookmark (the toolbar's star, Cmd/Ctrl+D). */
   toggleBookmark: 'toggle-bookmark',
+  /** Translates a tab's page. */
+  translatePage: 'translate-page',
+  /** Accepts an existing translation confirmation. */
+  confirmTranslation: 'confirm-translation',
+  /** Shows a tab's page untranslated. */
+  showOriginal: 'show-original',
+  /** Searches the shown page as the person types. */
+  findInPage: 'find-in-page',
+  /** The next or previous match. */
+  findStep: 'find-step',
+  /** Closes the find bar. */
+  closeFind: 'close-find',
+  /** Puts the shown page back to actual size. */
+  resetZoom: 'reset-zoom',
   newTab: 'new-tab',
   newWindow: 'new-window',
+  newIncognitoWindow: 'new-incognito-window',
   detachTab: 'detach-tab',
   beginTabDrag: 'begin-tab-drag',
   endTabDrag: 'end-tab-drag',
@@ -544,6 +786,8 @@ export const CALL_CHANNELS = {
   closeTab: 'close-tab',
   /** Shows a tab. */
   activateTab: 'activate-tab',
+  /** Shows the tab of the call sharing a tab. */
+  goToShareCall: 'go-to-share-call',
   /** Moves a tab in the strip. */
   moveTab: 'move-tab',
   /** Opens a tab's right-click menu. */
@@ -644,8 +888,18 @@ export const EVENT_CHANNELS = {
   onViewSource: 'view-source',
   /** The tab list changed. */
   onTabsUpdated: 'tabs-updated',
+  /** A tab carried in another window hovers this strip (null once it leaves). */
+  onTabIncoming: 'tab-incoming',
+  /** A tab share started, moved or ended. */
+  onShareChip: 'share-chip',
   /** The bookmarks bar changed: shown or hidden, or a bookmark added or removed. */
   onBookmarksBar: 'bookmarks-bar',
+  /** The find bar opened, closed, or has a new count. */
+  onFindBar: 'find-bar',
+  /** This window's download chip changed: a download started, moved on or ended here. */
+  onDownloadBubble: 'download-bubble',
+  /** The shown tab's zoom. */
+  onPageZoom: 'page-zoom',
   /** The routines or their runs changed. */
   onRoutinesChanged: 'routines-changed',
   /** The server stored the profile. */

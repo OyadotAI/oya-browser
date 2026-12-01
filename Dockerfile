@@ -3,12 +3,16 @@ FROM node:24-alpine AS ui-build
 
 WORKDIR /ui
 COPY ui/package.json ui/package-lock.json ./
+# The UI's legacy lint dependencies use the shared patched-minimatch adapter at install time.
+COPY browser/build/minimatch-compat.cjs /browser/build/minimatch-compat.cjs
 RUN npm ci
 COPY ui/ ./
 # The release notes page is built from the changelog at the repository root.
 COPY CHANGELOG.md /CHANGELOG.md
 # The trust page is built from the generated HIPAA evidence pack.
 COPY compliance/evidence.json /compliance/evidence.json
+# The build type-checks the colour guards, which import the shared colour checker at the repository root.
+COPY tooling/colours/ /tooling/colours/
 RUN npm run build
 
 # ── Stage 2: Production server ──
@@ -21,6 +25,7 @@ RUN apk add --no-cache docker-cli
 
 # Install server deps (production only)
 COPY server/package.json server/package-lock.json ./
+COPY server/install/ ./install/
 RUN npm ci --omit=dev
 
 # Server source, and its vendor/ folder beside it

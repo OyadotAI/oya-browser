@@ -15,11 +15,13 @@ type Deps = Pick<
   | 'observer'
   | 'governance'
   | 'mediaPermissions'
+  | 'notificationPermissions'
   | 'screenShare'
   | 'externalApps'
   | 'protection'
   | 'passkeys'
   | 'workers'
+  | 'downloads'
 >;
 /** The exact identity and resolved egress of an already configured partition. */
 interface NativeSessionPlan {
@@ -71,7 +73,8 @@ export class PersonaSessionSetup {
   /** Keep protocol prompting injected through the persona session boundary. */
   private sessionExtras(): SessionExtras {
     const { nativeBrowsing, observer, governance, mediaPermissions: media, screenShare } = this.deps;
-    return { nativeBrowsing, observer, governance, media, screenShare, externalApp: this.externalApp };
+    const notifications = this.deps.notificationPermissions;
+    return { nativeBrowsing, observer, governance, media, screenShare, notifications, externalApp: this.externalApp };
   }
 
   /** Configure the persistent browser session, user-agent, cookies, privacy. */
@@ -110,6 +113,8 @@ export class PersonaSessionSetup {
     const assertCurrent = capturePersonaPolicy(this.persona, governance);
     const profile = this.persona.active;
     this.deps.passkeys?.install(session);
+    // A governed browser keeps Electron's own download handling; the person's downloads list is for the desktop.
+    if (!governance.configuration) this.deps.downloads?.install(session, this.persona.partitionName());
     await configureSession(this.deps.electron.app, session, profile, this.sessionExtras());
     assertCurrent();
     // Only a proxied persona asks: without one the zone is this machine's own, known already.

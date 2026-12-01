@@ -1,0 +1,33 @@
+# Checks the castLabs EVS secrets (Widevine VMP signing for the desktop apps) by signing in with them, without
+# building or releasing anything. GitHub never shows a secret's value, so this is how to know a release will sign.
+# Run it from the Actions tab or `gh workflow run evs-preflight.yaml` after changing EVS_ACCOUNT_NAME or EVS_PASSWD.
+name: EVS preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sign-in:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Sign in to castLabs EVS
+        shell: bash
+        env:
+          EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+          EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
+        run: |
+          if [ -z "$EVS_ACCOUNT_NAME" ] || [ -z "$EVS_PASSWD" ]; then
+            echo "::error title=EVS secrets empty::EVS_ACCOUNT_NAME or EVS_PASSWD is empty."
+            exit 1
+          fi
+          echo "Account name: ${#EVS_ACCOUNT_NAME} characters. Password: ${#EVS_PASSWD} characters."
+          python -m pip install --quiet castlabs-evs
+          python -m castlabs_evs.account reauth -A "$EVS_ACCOUNT_NAME" -P "$EVS_PASSWD"
+          echo "Signed in to castLabs EVS: releases will VMP-sign."

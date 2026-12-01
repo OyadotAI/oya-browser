@@ -7,14 +7,16 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { AppServices } from '../app/services.ts';
+import type { ConfigValues } from '../app/config-store.ts';
 import { SealedJson } from './credential-store.ts';
 import { awaitCallback, type Callback } from './loopback.ts';
 import * as O from './oauth.ts';
 import * as C from './constants.ts';
 import { openOutside } from './outside.ts';
+import { awaitCancelable } from './cancellation.ts';
 
 /** The services sign-in uses. */
-type Deps = Pick<AppServices, 'electron'>;
+type Deps = Pick<AppServices, 'config' | 'electron'>;
 
 /** What tests replace: the network, the listener, and where the sealed file goes. */
 export interface AuthSeams {
@@ -34,6 +36,23 @@ export interface ChatgptAccount {
   email: string;
 }
 
+/** What a sign-in that came back for another request or another client says. */
+const MISMATCH = 'ChatGPT sign-in did not match. Try again.';
+
+/** Cancellation owns both token exchange and the temporary callback listener. */
+interface PendingLogin {
+  /** Fences credential writes after the person changes paths. */
+  abort: AbortController;
+  /** Releases the callback port when it has finished opening. */
+  callback?: Callback;
+}
+
+/** What a sign-in OpenAI's page refused shows; OpenAI's own code goes to the log, for support. */
+function cancelled(code: string): Error {
+  console.warn('[chatgpt] sign-in refused:', code);
+  return Error(C.SIGN_IN_CANCELLED);
+}
+
 /** The ChatGPT account this app is signed in to. */
 export class ChatgptAuth {
   /** The main-process services. */
@@ -46,6 +65,8 @@ export class ChatgptAuth {
   private readonly store: SealedJson<O.Credential>;
   /** The refresh in flight, so concurrent callers share one. */
   private refreshing: Promise<O.Credential> | null = null;
+  /** The one pending sign-in, canceled before a different setup path can use its result. */
+  private login: PendingLogin | null = null;
 
   /** Signs in through `deps`; `seams` stand in for the network and disk in tests. */
   constructor(deps: Deps, seams: AuthSeams = {}) {
@@ -58,33 +79,58 @@ export class ChatgptAuth {
 
   /** Signs in: OpenAI's page in the person's usual browser (never Oya itself), then the code exchanged and sealed. Answers the account. */
   async signIn(): Promise<ChatgptAccount> {
-    const callback = await this.listen();
+    if (this.login) throw Error('ChatGPT sign-in is already open. Finish or cancel it first.');
+    const login = (this.login = { abort: new AbortController() } as PendingLogin);
     try {
-      const credential = await this.through(callback);
-      this.store.save(credential);
-      return { connected: true, email: credential.email || '' };
+      return await this.loginThrough(login);
     } finally {
-      callback.close();
+      login.callback?.close();
+      if (this.login === login) this.login = null;
     }
   }
 
-  /** Opens the sign-in for `callback`'s address and waits for its credential. */
-  private async through(callback: Callback): Promise<O.Credential> {
-    // Every sign-in registers afresh under a new host id, as the reference flow does: reusing an
-    // earlier registration or client made OpenAI refuse the code exchange.
-    const login = O.newLogin(callback.redirectUri);
-    await openOutside(this.deps, O.authorizeUrl(login, `urn:uuid:${randomUUID()}`));
-    return this.complete(login, await callback.done);
+  /** Releases the loopback port and fences token writes after cancellation. */
+  cancelSignIn(): void {
+    this.login?.abort.abort();
+    this.login?.callback?.close();
   }
 
-  /** Checks what came back and exchanges the code, never under the registration client. */
-  private async complete(login: O.Login, query: Record<string, string>): Promise<O.Credential> {
-    if (query.state !== login.state) throw Error('ChatGPT sign-in did not match. Try again.');
-    if (query.error) throw Error('ChatGPT sign-in was cancelled or not allowed.');
+  /** Keeps credentials only while this exact attempt is still authorized. */
+  private async loginThrough(login: NonNullable<ChatgptAuth['login']>): Promise<ChatgptAccount> {
+    const callback = (login.callback = await this.listen());
+    login.abort.signal.throwIfAborted();
+    const credential = await this.through(callback, login.abort.signal);
+    login.abort.signal.throwIfAborted();
+    this.store.save(credential);
+    return { connected: true, email: credential.email || '' };
+  }
+
+  /** Opens the sign-in for `callback`'s address and waits for its credential. */
+  private async through(callback: Callback, signal: AbortSignal): Promise<O.Credential> {
+    // OpenAI's sign-in wants one host id per install and the client it issued reused: registering
+    // afresh after a refused exchange is refused again, so a failed sign-in could never recover.
+    const login = O.newLogin(callback.redirectUri, this.saved('chatgptClientId'));
+    await awaitCancelable(openOutside(this.deps, O.authorizeUrl(login, this.hostId())), O.boundedSignal(signal));
+    return this.complete(login, await callback.done, signal);
+  }
+
+  /** Checks what came back, keeps the issued client before exchanging the code, never under the registration client. */
+  private async complete(login: O.Login, query: Record<string, string>, signal: AbortSignal): Promise<O.Credential> {
+    signal.throwIfAborted();
+    const clientId = this.checkedClient(login, query);
+    this.keep({ chatgptClientId: clientId });
+    const tokens = await O.exchangeCode(login, clientId, query.code || '', this.fetch, signal);
+    return O.credentialFrom(tokens, clientId, login.nonce);
+  }
+
+  /** Reject callbacks for another login before retaining the issued client. */
+  private checkedClient(login: O.Login, query: Record<string, string>): string {
+    if (query.state !== login.state) throw Error(MISMATCH);
+    if (query.error) throw cancelled(query.error);
     const clientId = query.client_id || login.clientId;
     if (clientId === C.DYNAMIC_CLIENT) throw Error('ChatGPT did not finish the sign-in. Try again.');
-    const tokens = await O.exchangeCode(login, clientId, query.code || '', this.fetch);
-    return O.credentialFrom(tokens, clientId, login.nonce);
+    if (login.clientId !== C.DYNAMIC_CLIENT && clientId !== login.clientId) throw Error(MISMATCH);
+    return clientId;
   }
 
   /** A live access token, refreshed when it is close to expiring; throws when there is no sign-in. */
@@ -113,5 +159,26 @@ export class ChatgptAuth {
   /** Forgets the sign-in. */
   signOut(): void {
     this.store.clear();
+  }
+
+  /** This install's agent host id: made once, kept, and carrying nothing about its owner. */
+  private hostId(): string {
+    const kept = this.saved('chatgptHostId');
+    if (kept) return kept;
+    const made = `urn:uuid:${randomUUID()}`;
+    this.keep({ chatgptHostId: made });
+    return made;
+  }
+
+  /** A kept registration value, or undefined when the config file holds anything but text there. */
+  private saved(field: 'chatgptHostId' | 'chatgptClientId'): string | undefined {
+    const value: unknown = this.deps.config.values[field];
+    return typeof value === 'string' && value ? value : undefined;
+  }
+
+  /** Saves part of this install's ChatGPT registration to the config. */
+  private keep(values: Pick<ConfigValues, 'chatgptHostId' | 'chatgptClientId'>): void {
+    this.deps.config.merge(values);
+    this.deps.config.save();
   }
 }

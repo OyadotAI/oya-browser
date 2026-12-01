@@ -38,3 +38,12 @@ lcov.info
 
 # Local one-off: strips Claude from git history
 /strip-claude-oya-browser.sh
+qa.zip
+
+# tasteskill: deal history, gate state and a headless Chrome profile
+.taste-skill/
+
+# Local design-skill installs and the files they generate; not part of the product
+.claude/skills/design-taste-frontend/
+.claude/skills/landing-page-design/
+ui/public/assets/

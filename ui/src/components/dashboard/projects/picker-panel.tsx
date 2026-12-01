@@ -47,12 +47,12 @@ function Alert({ c }: PanelProps) {
   const { error, restore } = c.ui;
   if (!error) return null;
   return (
-    <div role="alert" className="mx-4 mt-3 rounded-lg bg-red-500/8 px-3 py-2.5 text-xs leading-relaxed text-red-400">
+    <div role="alert" className="mx-4 mt-3 rounded-lg bg-red/8 px-3 py-2.5 text-xs leading-relaxed text-red">
       {error}
       {restore && (
         <button
           onClick={() => show(c, 'import', restore)}
-          className="mt-2 flex items-center gap-1.5 font-medium text-red-300 underline-offset-2 hover:underline"
+          className="mt-2 flex items-center gap-1.5 font-medium text-red underline underline-offset-2"
         >
           <KeyRound className="h-3.5 w-3.5" />
           Restore with API key
@@ -72,7 +72,7 @@ export default function PickerPanel({ c }: PanelProps) {
       aria-label={titleOf(c.ui)}
       aria-busy={busy}
       onKeyDown={(e) => onPickerKeyDown(c, e)}
-      className="fixed left-3 right-3 top-[58px] z-50 max-h-[calc(100dvh-76px)] overflow-y-auto rounded-xl border border-border bg-bg-card shadow-[0_16px_48px_-12px_rgba(0,0,0,0.45)] sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[360px]"
+      className="fixed left-3 right-3 top-[58px] z-50 max-h-[calc(100dvh-76px)] overflow-y-auto rounded-xl border border-border bg-bg-card shadow-elevated sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-[360px]"
     >
       <Heading c={c} />
       <Alert c={c} />

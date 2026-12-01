@@ -5,6 +5,7 @@ import { BrowserWindows } from '../../../../src/main/windows/index.ts';
 import { ShellIpc } from '../../../../src/main/ipc/handle.ts';
 import { mainCtx, FakeWindow } from '../../support/main-ctx.cjs';
 import { flush } from '../../support/fakes.cjs';
+import { Lifecycle } from '../../../../src/main/app/lifecycle.ts';
 
 /** Fake native lifecycle and independent screen positions, without any OS windows. */
 class Window extends FakeWindow {
@@ -65,7 +66,7 @@ function setup(t) {
   primary.shell.create();
   primary.shell.browsingMode = true;
   t.after(() => {
-    root.electron.app.emit('before-quit');
+    root.callGuard.commit();
     root.windows.each((scope) => scope.shell.window.close());
   });
   return { root, primary };
@@ -162,6 +163,24 @@ it('moves onto another window strip without creating a third window', async (t) 
   assert.equal(second.tabs.list.length, 2);
   await flush();
 });
+it('closes the find bar on a lone tab moved to another window, so the old window still tears down', async (t) => {
+  const { root, primary } = setup(t);
+  const id = primary.tabs.createTab('https://one.test/');
+  const contents = primary.tabs.find(id).view.webContents;
+  const stops = [];
+  contents.stopFindInPage = (action) => stops.push(action);
+  primary.findBar.open();
+  await root.windows.newWindow();
+  const second = root.windows.current;
+  second.shell.window.setPosition(-1200, 100);
+  await root.windows.detach(id, { x: -1100, y: 120 });
+  assert.deepEqual(stops, ['clearSelection']);
+  assert.equal(contents.listenerCount('found-in-page'), 0);
+  let scopes = 0;
+  root.windows.each(() => scopes++);
+  assert.equal(scopes, 1, 'the closed window left no scope behind');
+  await flush();
+});
 it('refuses transfer under agent control or while an overlay owns the page', async (t) => {
   const { root, primary } = setup(t);
   const id = primary.tabs.createTab('https://one.test/');
@@ -202,7 +221,7 @@ it('a native window close cannot destroy an agent target, but application quit c
   primary.shell.window.close();
   assert.equal(primary.shell.window.isDestroyed(), false);
   assert.equal(root.tabs.find(id)?.id, id);
-  root.electron.app.emit('before-quit');
+  root.callGuard.commit();
   primary.shell.window.close();
   assert.equal(primary.shell.window.isDestroyed(), true);
 });
@@ -316,7 +335,7 @@ async function twoWindows(t) {
 it('a quit saves the session once, with every window open, so the last window to close cannot overwrite it', async (t) => {
   const { root, primary, second, saves } = await twoWindows(t);
   const total = root.tabs.list.length;
-  root.electron.app.emit('before-quit');
+  root.callGuard.commit(); // what Lifecycle does on a quit with no call
   second.shell.window.close();
   primary.shell.window.close();
   assert.deepEqual(saves, [total]);
@@ -335,4 +354,182 @@ it('closing windows one by one without quitting saves at each close', async (t) 
   const { second, saves } = await twoWindows(t);
   second.shell.window.close();
   assert.equal(saves.length, 1);
+});
+
+/** Marks a tab's document as holding a camera, microphone or screen, as a granted call does. */
+async function joinCall(root, id) {
+  const tab = root.windows.allTabs().find((each) => each.id === id);
+  await tab.ready;
+  const contents = tab.view.webContents;
+  contents.getURL = () => 'https://meet.test/room'; // the fake page never loads its address
+  root.mediaPermissions.gate.markLive(contents);
+}
+
+it('the red button with a call in this window asks; Cancel keeps the window and the call', async (t) => {
+  const { root, primary } = setup(t);
+  const id = primary.tabs.createTab('https://meet.test/room');
+  await joinCall(root, id);
+  primary.shell.window.close();
+  await flush();
+  assert.equal(root.electron.dialog.asked.at(-1)[1].message, 'Close this window and end your call?');
+  assert.equal(primary.shell.window.isDestroyed(), false);
+  assert.equal(primary.tabs.find(id)?.id, id);
+});
+
+it('Close Window closes it, and the quit that follows asks nothing more', async (t) => {
+  const { root, primary } = setup(t);
+  new Lifecycle(root).install();
+  await joinCall(root, primary.tabs.createTab('https://meet.test/room'));
+  root.electron.dialog.answers.messageBox.push({ response: 1 });
+  primary.shell.window.close();
+  await flush();
+  assert.equal(primary.shell.window.isDestroyed(), true);
+  const held = { prevented: false, preventDefault() {} };
+  root.electron.app.emit('before-quit', held);
+  assert.equal(root.electron.dialog.asked.length, 1, 'one dialog');
+});
+
+it('a call in another window does not hold this one', async (t) => {
+  const { root, primary } = setup(t);
+  primary.tabs.createTab('https://idle.test/');
+  const other = root.windows.create();
+  await joinCall(root, other.tabs.createTab('https://meet.test/room'));
+  primary.shell.window.close();
+  assert.equal(primary.shell.window.isDestroyed(), true);
+  assert.deepEqual(root.electron.dialog.asked, []);
+});
+
+it('the agent hold wins and no call dialog stacks on it', async (t) => {
+  const { root, primary } = setup(t);
+  await joinCall(root, primary.tabs.createTab('https://meet.test/room'));
+  root.control.snapshot = () => ({ interactive: false });
+  primary.shell.window.close();
+  await flush();
+  assert.equal(primary.shell.window.isDestroyed(), false);
+  assert.deepEqual(root.electron.dialog.asked, []);
+});
+
+it('a cancelled quit keeps the agent close hold', async (t) => {
+  const { root, primary } = setup(t);
+  new Lifecycle(root).install();
+  await joinCall(root, primary.tabs.createTab('https://meet.test/room'));
+  root.electron.app.emit('before-quit', { preventDefault() {} });
+  await flush();
+  assert.equal(root.callGuard.committed, false);
+  root.control.snapshot = () => ({ interactive: false });
+  primary.shell.window.close();
+  assert.equal(primary.shell.window.isDestroyed(), false);
+});
+
+/** An incognito session the windows open into, counting how often it retires. */
+function withIncognito(root) {
+  const session = root.electron.session.fromPartition('oya-incognito-test');
+  const state = { retired: 0 };
+  root.incognito = { available: () => true, get: async () => session, retire: async () => void state.retired++ };
+  return { session, state };
+}
+/** Opens an incognito window and answers its scope. */
+async function openIncognito(root) {
+  await root.windows.newIncognitoWindow();
+  let found;
+  root.windows.each((scope) => scope.tabs.privateSession && (found = scope));
+  return found;
+}
+it('an incognito window never becomes the target of root tab calls, even once focused', async (t) => {
+  const { root, primary } = setup(t);
+  withIncognito(root);
+  const incognito = await openIncognito(root);
+  incognito.shell.window.focus();
+  assert.equal(root.windows.current, primary);
+  const id = root.tabs.createTab('https://agent.test/');
+  assert.equal(root.windows.owner(id), primary);
+  assert.equal(root.tabs.getActiveView(), primary.tabs.getActiveView());
+});
+it('agents, session restore and root calls by id never reach an incognito tab', async (t) => {
+  const { root } = setup(t);
+  withIncognito(root);
+  const incognito = await openIncognito(root);
+  const id = incognito.tabs.activeTabId;
+  assert.equal(
+    root.windows.allTabs().some((tab) => tab.id === id),
+    false,
+  );
+  assert.equal(
+    root.tabs.list.some((tab) => tab.id === id),
+    false,
+  );
+  assert.equal(root.tabs.find(id), undefined);
+  root.tabs.closeTab(id);
+  assert.ok(incognito.tabs.find(id));
+});
+it('a tab opened in an incognito window without a session uses the window session', async (t) => {
+  const { root } = setup(t);
+  const { session } = withIncognito(root);
+  const incognito = await openIncognito(root);
+  const id = incognito.tabs.createTab('https://private.test/');
+  assert.equal(incognito.tabs.find(id).view.webContents.session, session);
+  assert.equal(incognito.tabs.find(incognito.tabs.list[0].id).view.webContents.session, session);
+});
+it('tabs never move between incognito and normal windows', async (t) => {
+  const { root, primary } = setup(t);
+  const { session } = withIncognito(root);
+  const normal = primary.tabs.createTab('https://normal.test/');
+  const incognito = await openIncognito(root);
+  const id = incognito.tabs.createTab('https://private.test/');
+  assert.throws(() => root.windows.transfer(primary, incognito, primary.tabs.find(normal)), /in or out of incognito/);
+  primary.shell.window.setPosition(-1200, 100);
+  await root.windows.detach(id, { x: -1100, y: 120 });
+  const target = root.windows.owner(id);
+  assert.notEqual(target, primary);
+  assert.notEqual(target, incognito);
+  assert.equal(target.tabs.privateSession, session);
+  await flush();
+});
+it('the person may always use an incognito tab, even while an agent holds the browser', async (t) => {
+  const { root } = setup(t);
+  withIncognito(root);
+  const incognito = await openIncognito(root);
+  root.control.snapshot = () => ({ interactive: false, owner: 'agent' });
+  assert.equal(root.agentTab.humanMay(incognito.tabs.activeTabId), true);
+});
+it('closing the last incognito window retires the session and leaves normal windows open', async (t) => {
+  const { root, primary } = setup(t);
+  const { state } = withIncognito(root);
+  const incognito = await openIncognito(root);
+  incognito.shell.window.close();
+  assert.equal(state.retired, 1);
+  assert.equal(primary.shell.window.isDestroyed(), false);
+});
+it('closing the last normal window closes every incognito window', async (t) => {
+  const { root, primary } = setup(t);
+  const { state } = withIncognito(root);
+  const first = await openIncognito(root);
+  await root.windows.newIncognitoWindow();
+  primary.shell.window.close();
+  assert.equal(first.shell.window.isDestroyed(), true);
+  root.windows.each((scope) => assert.fail('a window outlived the last normal one: ' + scope));
+  assert.ok(state.retired >= 1, 'the session retired');
+});
+it('refuses an incognito window before the person has signed in', async (t) => {
+  const { root, primary } = setup(t);
+  withIncognito(root);
+  primary.shell.browsingMode = false;
+  await assert.rejects(root.windows.newIncognitoWindow(), /Sign in/);
+});
+it('a sign-out while incognito is being set up leaves no incognito window and retires the session', async (t) => {
+  const { root, primary } = setup(t);
+  const { session, state } = withIncognito(root);
+  root.incognito.get = async () => {
+    primary.shell.browsingMode = false;
+    return session;
+  };
+  await assert.rejects(root.windows.newIncognitoWindow(), /Sign in/);
+  root.windows.each((scope) => assert.equal(scope.tabs.privateSession, undefined));
+  assert.equal(state.retired, 1, 'no session is left for a later window to reuse');
+});
+it('closing incognito retires the session even when no incognito window is open yet', async (t) => {
+  const { root } = setup(t);
+  const { state } = withIncognito(root);
+  root.windows.closeIncognito();
+  assert.equal(state.retired, 1);
 });

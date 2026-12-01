@@ -65,7 +65,9 @@ function onDialogKey(e: KeyboardEvent, node: HTMLElement | null, close: () => vo
 function openDialog(node: HTMLDivElement | null, close: () => void) {
   const opener = document.activeElement as HTMLElement | null;
   // First focusable, or the panel itself so keys still land inside.
-  (node?.querySelector<HTMLElement>(FOCUSABLE) ?? node)?.focus({ preventScroll: true });
+  const initial =
+    node?.querySelector<HTMLElement>('[data-dialog-initial="true"]') ?? node?.querySelector<HTMLElement>(FOCUSABLE);
+  (initial ?? node)?.focus({ preventScroll: true });
   const onKey = (e: KeyboardEvent) => onDialogKey(e, node, close);
   document.addEventListener('keydown', onKey, true);
   lockScroll();

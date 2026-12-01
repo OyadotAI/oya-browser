@@ -29,9 +29,18 @@ function Sub({ id, children }: SubProps) {
 
 /** The playbook endpoints, for callers without the SDK. */
 const REST_ROWS: ReactNode[][] = [
-  ['POST', <InlineCode key="a">/api/browsers/:id/playbooks</InlineCode>, 'Save the browser’s last run: { name }'],
+  [
+    'POST',
+    <InlineCode key="a">/api/browsers/:id/playbooks</InlineCode>,
+    'Save the browser’s last run: { name }. Overwrites a playbook of the same name',
+  ],
   ['POST', <InlineCode key="b">/api/browsers/:id/playbooks/:name/play</InlineCode>, 'Replay: { variables, autoHeal }'],
   ['GET', <InlineCode key="c">/api/playbooks</InlineCode>, 'Every saved playbook'],
+  [
+    'PATCH',
+    <InlineCode key="g">/api/playbooks/:name</InlineCode>,
+    'Rename: { name }. 409 if the name is taken, 404 if there is none; its healed draft moves too',
+  ],
   ['GET', <InlineCode key="d">/api/playbooks/:name/export</InlineCode>, 'One playbook as a JSON document'],
   ['POST', <InlineCode key="e">/api/playbooks/import</InlineCode>, 'Save an export: { playbook, name?, overwrite? }'],
   ['DELETE', <InlineCode key="f">/api/playbooks/:name</InlineCode>, 'Delete a playbook'],
@@ -112,9 +121,13 @@ function Healing() {
     <>
       <Sub id="healing">When a page changes</Sub>
       <p className="mb-3">
-        If a step no longer fits the page, the agent finishes the task from there and its fix replaces the broken steps,
-        so the next replay runs clean. The result says <InlineCode>healed: true</InlineCode>. Pass{' '}
+        On server replay, if a step no longer fits the page, the agent finishes the task from there and its fix replaces
+        the broken steps, so the next replay runs clean. The result says <InlineCode>healed: true</InlineCode>. Pass{' '}
         <InlineCode>{'{ autoHeal: false }'}</InlineCode> to throw the step&apos;s error instead.
+      </p>
+      <p className="mb-3">
+        On desktop, alternative-locator repairs are saved as separate paused drafts for review. The original workflow
+        stays unchanged; assertions are never auto-repaired.
       </p>
       <Sub id="replay-sign-in">Signing in on replay</Sub>
       <p className="mb-3">

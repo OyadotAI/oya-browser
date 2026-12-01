@@ -5,7 +5,7 @@
  */
 import { isHome } from '../tabs/home.ts';
 import { chromeHeight } from './bookmarks-bar.ts';
-import type { BrowserView } from 'electron';
+import type { BrowserView, WebContents } from 'electron';
 import type { AppServices } from '../app/services.ts';
 import { shellLayout } from './shell-layout.ts';
 import {
@@ -19,7 +19,7 @@ import {
 } from './constants.ts';
 
 /** The services the layout uses. */
-type Deps = Pick<AppServices, 'tabs' | 'shell' | 'shield' | 'config'>;
+type Deps = Pick<AppServices, 'tabs' | 'shell' | 'shield' | 'config' | 'findBar'>;
 
 /** The dev panel's state and the active tab's bounds. */
 export class PanelLayout {
@@ -33,6 +33,8 @@ export class PanelLayout {
   private motionTimer: NodeJS.Timeout | undefined = undefined;
   /** A pending save of the panel width. */
   private saveTimer: NodeJS.Timeout | undefined = undefined;
+  /** Pages in HTML full screen (a video's full-screen button): their tab covers the whole window, as in Chrome. */
+  private fullScreen = new WeakSet<WebContents>();
   /** The main-process services. */
   private readonly deps: Deps;
 
@@ -77,10 +79,40 @@ export class PanelLayout {
   /** Tells the shell the layout, moves the page, and keeps the shield over it. */
   private apply(view: BrowserView | null, progress: number): void {
     const bounds = this.deps.shell.window!.getContentBounds(); // layoutActiveTab checked it
-    const layout = shellLayout(bounds.width, bounds.height, progress, this.width, chromeHeight(this.deps.config));
+    const top = chromeHeight(this.deps.config) + this.deps.findBar.height();
+    const layout = shellLayout(bounds.width, bounds.height, progress, this.width, top);
     this.deps.shell.send('shell-layout', { ...layout, panelOpen: this.open });
-    if (view && this.deps.shell.browsingMode) view.setBounds(layout.page);
+    const whole = { x: 0, y: 0, width: bounds.width, height: bounds.height };
+    const page = view && this.coversWindow(view) ? whole : layout.page;
+    if (view && this.deps.shell.browsingMode) view.setBounds(page);
     this.deps.shield.sync();
+  }
+
+  /**
+   * Whether the page covers the whole window: in HTML full screen, and only while the window is too. Leaving through
+   * the window (the green button, Ctrl-Cmd-F) keeps the page in full screen, and it would hide the toolbar for good.
+   */
+  private coversWindow(view: BrowserView): boolean {
+    return this.fullScreen.has(view.webContents) && !!this.deps.shell.window?.isFullScreen();
+  }
+
+  /**
+   * The window left full screen: no page covers it any more. A page asked for full screen while the window was
+   * leaving it may never report that it left, and it would hide the toolbar every time the window went full screen.
+   */
+  windowLeftFullScreen(): void {
+    this.fullScreen = new WeakSet<WebContents>();
+    this.layoutActiveTab();
+  }
+
+  /**
+   * A page entered or left HTML full screen. Electron makes the window full screen but leaves the page's view below
+   * the toolbar, so without this a full-screen video keeps the tab strip and toolbar over it.
+   */
+  setFullScreen(contents: WebContents, on: boolean): void {
+    if (on) this.fullScreen.add(contents);
+    else this.fullScreen.delete(contents);
+    this.layoutActiveTab();
   }
 
   /** Opens or closes the panel, sliding unless the person prefers reduced motion. */

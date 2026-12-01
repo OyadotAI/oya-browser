@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { copyIfPresent } from './copy.ts';
+import { copyPrivately } from './copy.ts';
 import { MS_PER_SECOND, SQLITE_MAX_BUFFER } from './constants.ts';
 import type { SlimCookie } from './read.ts';
 import type { ProfileCapture } from './capture.ts';
@@ -139,8 +139,8 @@ function firefoxFlags(c: FirefoxRow): Omit<SlimCookie, 'name' | 'value' | 'domai
  */
 export function readFirefoxCookies(profileDir: string): SlimCookie[] {
   const copy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'oya-ff-')), 'cookies.sqlite');
-  for (const suffix of ['', '-wal']) copyIfPresent(path.join(profileDir, `cookies.sqlite${suffix}`), copy + suffix);
   try {
+    for (const suffix of ['', '-wal']) copyPrivately(path.join(profileDir, `cookies.sqlite${suffix}`), copy + suffix);
     return queryCookies(copy).map(slimFirefox);
   } finally {
     fs.rmSync(path.dirname(copy), { recursive: true, force: true });

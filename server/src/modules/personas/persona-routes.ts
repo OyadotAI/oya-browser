@@ -63,13 +63,14 @@ const previewPersona = (personas: PersonaService) => (req: Request, res: Respons
 };
 
 /** Creates a persona from the body. */
-const createPersona = (personas: PersonaService) => (req: Request, res: Response) => {
+const createPersona = (personas: PersonaService) => async (req: Request, res: Response) => {
   // Refuse rather than substitute: a persona is a device, and it must be the one asked for.
   if (refusedPrefs(req, res)) return;
   const { name, proxy, maxConcurrent, prefs } = req.body ?? {};
   const created = personas.create(getKey(req), { name, proxy, maxConcurrent, prefs });
   auditPersona(req, 'persona.create', created.id, { meta: { name: created.name, prefs: created.prefs } });
   track.personaCreated(getKey(req), { has_proxy: !!created.proxy });
+  await personas.savedProfiles(getKey(req), created.id);
   announceCreated(req, created);
   res.status(Status.CREATED).json(personas.describe(created));
 };
@@ -102,11 +103,12 @@ const frozenError = (frozen: string[]) =>
   `${frozen.join(', ')} cannot change after creation: a persona's device is stable for its life. Clone it for a different device.`;
 
 /** Copies a persona onto a fresh seed. */
-const clonePersona = (personas: PersonaService) => (req: Request, res: Response) => {
+const clonePersona = (personas: PersonaService) => async (req: Request, res: Response) => {
   const clonedFrom = req.params.id as string;
   const created = personas.clone(getKey(req), clonedFrom, { name: req.body?.name });
   if (!created) return notFound(res);
   auditPersona(req, 'persona.create', created.id, { meta: { name: created.name, clonedFrom } });
+  await personas.savedProfiles(getKey(req), created.id);
   announceCreated(req, created, { clonedFrom });
   res.status(Status.CREATED).json(personas.describe(created));
 };
@@ -135,9 +137,10 @@ const getPersona = (personas: PersonaService) => (req: Request, res: Response) =
 };
 
 /** Deletes a persona with everything stored for it. */
-const deletePersona = (personas: PersonaService) => (req: Request, res: Response) => {
+const deletePersona = (personas: PersonaService) => async (req: Request, res: Response) => {
   const id = req.params.id as string;
   if (!personas.remove(getKey(req), id)) return notFound(res);
+  await personas.savedProfiles(getKey(req), id);
   auditPersona(req, 'persona.delete', id);
   announce(getKey(req), 'persona.deleted', null, { personaId: id });
   res.json({ ok: true });

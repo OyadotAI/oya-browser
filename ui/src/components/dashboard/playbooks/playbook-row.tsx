@@ -4,19 +4,21 @@
  */
 'use client';
 
-import { Code, Download, Pencil, Play, Trash2 } from 'lucide-react';
+import { Download, FilePen, History, Pencil, Play, Trash2 } from 'lucide-react';
 import { ago } from '@/lib/api-client';
-import { DRAFT_SUFFIX } from './constants';
+import { DRAFT_SUFFIX, RUNS_TEXT } from './constants';
 import type { PlaybookBody, PlaybookInfo } from './types';
 
 /** What a row's buttons open or do. */
 export interface RowHandlers {
-  /** Shows a playbook's (or draft's) Playwright code. */
+  /** Shows a healed draft's Playwright code, to review before promoting it. */
   onCode: (body: PlaybookBody) => void;
   /** Opens the rename dialog. */
   onRename: (p: PlaybookInfo) => void;
   /** Opens the run dialog. */
   onRun: (p: PlaybookInfo) => void;
+  /** Opens the editor on the playbook's steps and variables. */
+  onEdit: (p: PlaybookInfo) => void;
   /** Asks to delete a playbook, or `name:draft` for only its draft. */
   onRemove: (name: string) => void;
   /** Makes the healed draft the playbook's steps. */
@@ -33,6 +35,10 @@ interface RowProps {
   now: number;
   /** What the buttons do. */
   on: RowHandlers;
+  /** Its run history is showing. */
+  open?: boolean;
+  /** Shows or hides its run history. */
+  onRuns?: () => void;
 }
 
 /** Props for the variables cell. */
@@ -95,19 +101,28 @@ function DraftCell({ p, now, on }: RowProps) {
   );
 }
 
-/** Code, export, rename, run and delete. */
-function ActionsCell({ p, on }: Omit<RowProps, 'now'>) {
+/** Shows or hides the run history under the row. */
+function RunsToggle({ p, open, onRuns }: Pick<RowProps, 'p' | 'open' | 'onRuns'>) {
+  return (
+    <button
+      className="btn-icon"
+      title={RUNS_TEXT.heading}
+      aria-label={RUNS_TEXT.toggle(p.name)}
+      aria-expanded={!!open}
+      aria-controls={`runs-${p.name}`}
+      onClick={onRuns}
+    >
+      <History className="h-4 w-4" />
+    </button>
+  );
+}
+
+/** Runs, export, rename, edit (its code is in the editor), run and delete. */
+function ActionsCell({ p, on, open, onRuns }: Omit<RowProps, 'now'>) {
   return (
     <td className="px-2 py-3">
       <div className="flex justify-end gap-1">
-        <button
-          className="btn-icon"
-          title="Playwright code"
-          aria-label={`Playwright code for ${p.name}`}
-          onClick={() => on.onCode(p)}
-        >
-          <Code className="h-4 w-4" />
-        </button>
+        <RunsToggle p={p} open={open} onRuns={onRuns} />
         <button
           className="btn-icon"
           title="Export to move it to another environment"
@@ -118,6 +133,14 @@ function ActionsCell({ p, on }: Omit<RowProps, 'now'>) {
         </button>
         <button className="btn-icon" title="Rename" aria-label={`Rename ${p.name}`} onClick={() => on.onRename(p)}>
           <Pencil className="h-4 w-4" />
+        </button>
+        <button
+          className="btn-icon"
+          title="Edit steps and variables"
+          aria-label={`Edit ${p.name}`}
+          onClick={() => on.onEdit(p)}
+        >
+          <FilePen className="h-4 w-4" />
         </button>
         <button className="btn-icon" title="Run" aria-label={`Run ${p.name}`} onClick={() => on.onRun(p)}>
           <Play className="h-4 w-4" />
@@ -131,7 +154,7 @@ function ActionsCell({ p, on }: Omit<RowProps, 'now'>) {
 }
 
 /** One playbook as a table row. */
-export default function PlaybookRow({ p, now, on }: RowProps) {
+export default function PlaybookRow({ p, now, on, open, onRuns }: RowProps) {
   return (
     <tr className="border-b border-border/60 hover:bg-text/[0.035]">
       <td className="px-2 py-3 pl-4">
@@ -144,7 +167,7 @@ export default function PlaybookRow({ p, now, on }: RowProps) {
       <td className="px-2 py-3 text-right num text-text-secondary">{p.steps}</td>
       <DraftCell p={p} now={now} on={on} />
       <td className="px-2 py-3 text-right num text-text-muted">{ago(p.createdAt, now)}</td>
-      <ActionsCell p={p} on={on} />
+      <ActionsCell p={p} on={on} open={open} onRuns={onRuns} />
     </tr>
   );
 }

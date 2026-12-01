@@ -116,16 +116,16 @@ describe('signing in with Oya', () => {
 
   it('says the server address is not valid when the dashboard cannot open', async () => {
     const app = build({ openConsole: null });
-    app.setup.show('start');
+    app.setup.show('checklist');
     await app.setup.signIn();
-    assert.equal(app.setup.state.view, 'start');
+    assert.equal(app.setup.state.view, 'checklist');
     assert.match(app.setup.state.error, /not valid/);
   });
 
-  it('enters browsing on "Just browse for now"', () => {
+  it('enters browsing on "No AI for now, just browse"', () => {
     const app = build();
     app.setup.skip();
-    assert.equal(app.fake.called('enterBrowsing').length, 1);
+    assert.equal(app.fake.called('finishOnboarding').length, 1);
   });
 });
 

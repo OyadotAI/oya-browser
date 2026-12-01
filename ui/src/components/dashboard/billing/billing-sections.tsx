@@ -5,7 +5,7 @@
 'use client';
 
 import { Section, Table } from '@/components/admin/parts';
-import { PERCENT, SALES_EMAIL, UPGRADES } from './constants';
+import { NEW_SUBSCRIPTION_PRICE_NOTE, PERCENT, FOUNDERS_CALL, UPGRADES } from './constants';
 import { dateOf, figure, money, share, usageRows } from './model';
 import type { BillingPageState, Invoice, Upcoming } from './use-billing-page';
 import type { Billing } from './use-plan';
@@ -20,11 +20,23 @@ function Go({
   /** Its text. */ children: React.ReactNode;
   /** The accent style. */ primary?: boolean;
 }) {
-  const look = primary ? 'bg-accent text-white' : 'border border-border text-text hover:bg-text/5';
+  const look = primary ? 'bg-accent text-accent-foreground' : 'border border-border text-text hover:bg-text/5';
   return (
     <button onClick={onClick} className={`rounded-md px-3 py-1.5 text-xs font-medium ${look}`}>
       {children}
     </button>
+  );
+}
+
+/** Both checkout surfaces present the same new-subscription terms. */
+function UpgradeChoices({ upgrade }: Pick<BillingPageState, 'upgrade'>) {
+  return (
+    <>
+      {UPGRADES.map((plan) => (
+        <Go key={plan.id} primary onClick={() => void upgrade(plan.id)}>{`${plan.label} — ${plan.price}`}</Go>
+      ))}
+      <p className="basis-full text-xs text-text-secondary">{NEW_SUBSCRIPTION_PRICE_NOTE}</p>
+    </>
   );
 }
 
@@ -44,23 +56,19 @@ export function PlanCard({ b, s }: { /** The plan. */ b: Billing; /** The page's
           Plan access granted by support. Any existing paid subscription remains separate.
         </p>
       )}
-      {late && (
-        <p className="text-xs text-red-400">Your last payment failed. Update your card to keep using the cloud.</p>
-      )}
+      {late && <p className="text-xs text-red">Your last payment failed. Update your card to keep using the cloud.</p>}
       <div className="flex flex-wrap gap-2">
         {!(b.canManage ?? b.plan !== 'free') ? (
-          UPGRADES.map((p) => (
-            <Go key={p.id} primary onClick={() => void s.upgrade(p.id)}>{`${p.label} ${p.price}`}</Go>
-          ))
+          <UpgradeChoices upgrade={s.upgrade} />
         ) : (
           <Go onClick={() => void s.manage()}>Change card, see receipts or cancel</Go>
         )}
       </div>
-      {s.error && <p className="text-xs text-red-400">{s.error}</p>}
+      {s.error && <p className="text-xs text-red">{s.error}</p>}
       <p className="text-[11px] text-text-dim">
         Need more?{' '}
-        <a className="underline" href={`mailto:${SALES_EMAIL}`}>
-          {SALES_EMAIL}
+        <a className="underline" href={FOUNDERS_CALL} target="_blank" rel="noreferrer">
+          Book a time with the founders
         </a>
       </p>
     </Section>
@@ -86,7 +94,7 @@ function Bar({ value }: { /** 0 to 1. */ value: number }) {
   return (
     <div className="h-1.5 w-32 rounded-full bg-text/10">
       <div
-        className={`h-1.5 rounded-full ${value >= 1 ? 'bg-red-400' : 'bg-accent'}`}
+        className={`h-1.5 rounded-full ${value >= 1 ? 'bg-red' : 'bg-accent'}`}
         style={{ width: `${Math.round(value * PERCENT)}%` }}
       />
     </div>

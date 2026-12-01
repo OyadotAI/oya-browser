@@ -1,0 +1,13 @@
+# Enable the project-scoped Assistants API and dashboard on the hosted control plane.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: server
+spec:
+  template:
+    spec:
+      containers:
+      - name: server
+        env:
+        - name: OYA_ASSISTANTS_ENABLED
+          value: "true"

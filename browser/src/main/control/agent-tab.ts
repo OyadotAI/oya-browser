@@ -18,7 +18,7 @@ import { LANE_IDLE_MS } from './constants.ts';
 import { HOME_URL } from '../tabs/constants.ts';
 
 /** What the claims read: who drives, and the tabs. */
-type Deps = Pick<AppServices, 'control' | 'tabs'>;
+type Deps = Pick<AppServices, 'control' | 'tabs' | 'windows'>;
 
 /** The lane of a command that names none: one agent, as before lanes. */
 export const DEFAULT_LANE = 'default';
@@ -32,7 +32,17 @@ export function inLane<T>(lane: unknown, work: () => T): T {
 }
 
 /** The running command's lane. */
-const currentLane = (): string => lanes.getStore() ?? DEFAULT_LANE;
+export const currentLane = (): string => lanes.getStore() ?? DEFAULT_LANE;
+
+/**
+ * Whether `lane` is an SDK browser's: a script driving the person's desktop names one lane for its
+ * whole life. Its tab is one it opens, never the person's shown tab, and it closes when the lane ends.
+ */
+const sdkLane = (lane: string): boolean => lane.startsWith('sdk-');
+
+/** An open tab previously opened by `lane`, if one still exists. */
+const keptTab = (openers: Map<number, string>, lane: string, tabs: Deps['tabs']): number | undefined =>
+  [...openers].find(([id, opener]) => opener === lane && tabs.find(id))?.[0];
 
 /** The agents' tabs while control is scoped to them. */
 export class AgentTab {
@@ -75,21 +85,58 @@ export class AgentTab {
     if (!this.scoped(state) && this.claims.size) this.update(() => (this.claims.clear(), this.homes.clear()));
   }
 
+  /** Records the lane's starting tab once when alone, so open_tab never locks it out of returning. */
+  noteHome(id: number | null | undefined = this.deps.tabs.activeTabId): void {
+    const lane = currentLane();
+    if (!this.claims.size && id != null && !sdkLane(lane) && !this.homes.has(lane)) this.homes.set(lane, id);
+  }
+
   /**
    * An agent starts on a page with no tab of its own yet: alone, it takes the shown tab,
    * as one agent always has; beside other agents, it gets a fresh background tab on the start page, so it
    * never lands in another agent's tab or the one the person is using.
    */
   start(): void {
+    this.noteHome();
     if (!this.scoped() || this.claims.has(currentLane())) return;
+    if (sdkLane(currentLane())) return this.startSdk();
     const { tabs } = this.deps;
     if (this.claims.size) this.opened(tabs.createTab(HOME_URL, false));
     else this.claim(tabs.activeTabId);
   }
 
-  /** The running lane's run ended: its tab is the person's again. */
+  /** An SDK lane starts in a kept tab of its own, else a new one, keeping the person's shown tab intact. */
+  private startSdk(): void {
+    const kept = keptTab(this.openers, currentLane(), this.deps.tabs);
+    if (kept !== undefined) return this.claim(kept);
+    this.opened(this.deps.tabs.createTab(HOME_URL, this.claims.size === 0));
+  }
+
+  /** Ends the running lane: frees its tab, closes tabs it opened, and restores its starting tab if watched. */
   release(): void {
-    if (this.claims.has(currentLane())) this.update(() => this.forget(currentLane()));
+    const lane = currentLane();
+    const home = this.homes.get(lane);
+    const watching = this.watching(lane);
+    if (this.claims.has(lane)) this.update(() => this.forget(lane));
+    else this.homes.delete(lane);
+    this.closeOpened(lane, home);
+    if (watching && home !== undefined && this.deps.tabs.find(home)) this.deps.tabs.activateTab(home);
+  }
+
+  /** Whether the window shows lane `lane`'s tab or one it opened. */
+  private watching(lane: string): boolean {
+    const shown = this.deps.tabs.activeTabId;
+    return shown !== null && (shown === this.claims.get(lane) || this.openers.get(shown) === lane);
+  }
+
+  /** Closes every tab lane `lane` opened, keeping a non-SDK lane's starting tab, and forgets them. */
+  private closeOpened(lane: string, home = this.homes.get(lane)): void {
+    const keep = sdkLane(lane) ? undefined : home;
+    for (const [id, opener] of [...this.openers]) {
+      if (opener !== lane) continue;
+      this.openers.delete(id);
+      if (id !== keep) this.deps.tabs.closeTab(id);
+    }
   }
 
   /** The running lane now drives tab `id` (a tab it opened, one it switched to, the one a chat was sent from). */
@@ -144,10 +191,16 @@ export class AgentTab {
     return this.scoped() && this.id !== null ? this.id : (this.deps.tabs.activeTabId ?? null);
   }
 
-  /** Whether the person may use tab `tabId` right now; null asks about something new, such as a new tab. */
+  /** Whether the person may use tab `tabId` right now; null asks about something new, such as a new tab. Incognito tabs are always the person's. */
   humanMay(tabId: number | null | undefined): boolean {
     const state = this.deps.control.snapshot();
-    return state.interactive || (this.scoped(state) && (tabId === null || !this.claimed().includes(tabId!)));
+    if (state.interactive || this.incognito(tabId)) return true;
+    return this.scoped(state) && (tabId === null || !this.claimed().includes(tabId!));
+  }
+
+  /** Whether `tabId` is in an incognito window, where no agent ever acts. */
+  private incognito(tabId: number | null | undefined): boolean {
+    return tabId != null && !!this.deps.windows?.owner(tabId)?.tabs.privateSession;
   }
 
   /** Whether another lane drives tab `tabId`. */
@@ -178,6 +231,8 @@ export class AgentTab {
   private forget(lane: string): void {
     this.claims.delete(lane);
     this.homes.delete(lane);
+    clearTimeout(this.lapses.get(lane));
+    this.lapses.delete(lane);
   }
 
   /** Changes the claims, then tells the windows. */

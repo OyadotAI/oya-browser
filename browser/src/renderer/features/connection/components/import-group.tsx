@@ -18,6 +18,7 @@ import {
 import type { ImportRecord, ViewProps } from '../model/models.ts';
 import { Button, StatusLine, TimeAgo } from '../../../ui/index.ts';
 import { SettingsRow } from './settings-list.tsx';
+import { LibraryImportPanel } from './library-import-panel.tsx';
 
 /** The latest import, in two lines; or, before any, what an import is for. */
 function Latest({ vm }: ViewProps<ImportViewModel>) {
@@ -133,6 +134,7 @@ function ImportStatus({ vm }: ViewProps<ImportViewModel>) {
 export function ImportRows({ vm }: ViewProps<ImportViewModel>) {
   return (
     <>
+      <LibraryImportPanel vm={vm.library} />
       <SettingsRow wide control={<ImportControls vm={vm} />}>
         <Latest vm={vm} />
         <Earlier vm={vm} />
@@ -145,7 +147,8 @@ export function ImportRows({ vm }: ViewProps<ImportViewModel>) {
 
 /** Make Oya the default browser, the first thing to do so links from other apps come here. */
 export function DefaultBrowserRow({ vm }: ViewProps<ImportViewModel>) {
-  const button = (
+  const { isDefault } = useViewModel(vm);
+  const button = !isDefault && (
     <Button variant="primary" id="make-default" onClick={() => void vm.makeDefault()}>
       Make default
     </Button>
@@ -153,7 +156,11 @@ export function DefaultBrowserRow({ vm }: ViewProps<ImportViewModel>) {
   return (
     <SettingsRow control={button}>
       <p className="row-title">Default browser</p>
-      <p className="quiet">Open links from other apps in Oya.</p>
+      <p className="quiet" id="default-browser-detail">
+        {isDefault
+          ? 'Oya is your default browser. Links from other apps open here.'
+          : 'Open links from other apps in Oya.'}
+      </p>
     </SettingsRow>
   );
 }
