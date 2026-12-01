@@ -1,3 +1,11 @@
+/** A provider that reads the first page, then opens the link the caller's picker chooses in the same browser. */
+const following = (f, first) => async (_key, _turn, input, next) => {
+  f.pages.push(input);
+  const page = first(input);
+  const url = await Promise.resolve(next?.(page)).catch(() => undefined);
+  if (url) f.pages.push({ url });
+  return url ? { ...page, url } : page;
+};
 /** Exercise one-bubble responses, fresh Oya evidence, and the persisted model selection. */
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
@@ -79,10 +87,7 @@ it('keeps builder and contact memory out of public queries and restricts source 
     { content: 'Open at nine.' },
   ]);
   const url = 'https://observed.test/hours';
-  f.services.lookup = async (_key, _turn, input) => {
-    f.pages.push(input);
-    return { url, text: 'Open at nine', links: [{ url, title: 'Hours' }] };
-  };
+  f.services.lookup = following(f, () => ({ url, text: 'Open at nine', links: [{ url, title: 'Hours' }] }));
   await respond(
     key,
     'builder-secret',
@@ -366,14 +371,11 @@ it('a URL in the current message outranks the model choice', async () => {
 it('follows one observed link from the allowlisted page by index', async () => {
   const f = fake([browse({ url: 'http://www.gbyogabath.co.uk/' }), { content: '1' }, { content: 'Hatha at 14:00.' }]);
   const timetable = 'http://www.gbyogabath.co.uk/timetable';
-  f.services.lookup = async (_key, _turn, input) => {
-    f.pages.push(input);
-    const links = [
-      { url: 'http://www.gbyogabath.co.uk/about', title: 'About' },
-      { url: timetable, title: 'Timetable' },
-    ];
-    return { url: input.url, text: 'Welcome', links };
-  };
+  const links = [
+    { url: 'http://www.gbyogabath.co.uk/about', title: 'About' },
+    { url: timetable, title: 'Timetable' },
+  ];
+  f.services.lookup = following(f, (input) => ({ url: input.url, text: 'Welcome', links }));
   const reply = await respond(key, 'Brief', [], 'Afternoon', { ...job, program: directory }, f.services);
   assert.deepEqual(f.pages, [{ url: 'http://www.gbyogabath.co.uk/', signedIn: true }, { url: timetable }]);
   assert.match(reply, /timetable/);
@@ -402,10 +404,8 @@ it('never allows a builder address that carries a query or fragment', async () =
 });
 it('keeps the loaded venue page when choosing a link from it fails', async () => {
   const f = fake([browse({ url: 'http://www.gbyogabath.co.uk/' }), { content: '' }, { content: 'Classes listed.' }]);
-  f.services.lookup = async (_key, _turn, input) => {
-    f.pages.push(input);
-    return { url: input.url, text: 'Classes', links: [{ url: 'http://www.gbyogabath.co.uk/t', title: 'T' }] };
-  };
+  const links = [{ url: 'http://www.gbyogabath.co.uk/t', title: 'T' }];
+  f.services.lookup = following(f, (input) => ({ url: input.url, text: 'Classes', links }));
   const reply = await respond(key, 'Brief', [], 'Afternoon', { ...job, program: directory }, f.services);
   assert.match(reply, /^Classes listed\./);
   assert.deepEqual(f.pages, [{ url: 'http://www.gbyogabath.co.uk/', signedIn: true }]);
@@ -520,4 +520,10 @@ it('tells the model a builder function failed and still replies', async () => {
   const result = model.requests[1].messages.find((m) => m.role === 'tool');
   assert.match(result.content, /JavaScript failed/);
   assert.doesNotMatch(result.content, /private/);
+});
+
+it('sends a plain reply as chat text, not markdown', async () => {
+  const f = fake([{ content: 'Try **[YogaKave](https://www.yogakave.com/)** tomorrow.' }]);
+  const reply = await respond(key, 'Brief', [], 'Yoga?', { ...job, browse: false }, f.services);
+  assert.equal(reply, 'Try *YogaKave: https://www.yogakave.com/* tomorrow.');
 });

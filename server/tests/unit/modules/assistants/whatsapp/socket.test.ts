@@ -181,3 +181,62 @@ it('reconciles an abandoned send on the same socket without resending the messag
   assert.equal(sends, 1);
   await disconnect(project, a.id);
 });
+
+/** A linked device on its own project, with one inbound message answered by `answer` and the turn that holds it. */
+async function answered(name, messageId, answer) {
+  const project = (await svc.project(name)).id;
+  const a = await create(project, { name: 'Muse', instructions: 'Be brief' });
+  await savePolicy(project, a.id, { mode: 'all', numbers: [] });
+  await connect(project, a.id);
+  const d = await acquire(await svc.store.get('assistant_device', a.id), 'owner');
+  const key = { remoteJid: '15555550199@s.whatsapp.net', id: messageId };
+  await incoming(d, { type: 'notify', messages: [{ key, message: { conversation: 'Thanks, booked!' } }] });
+  const [turn] = await svc.store.list('assistant_turn', { project });
+  await processThread(turn.thread, svc, answer);
+  return { d, key, project, turn: await svc.store.get('assistant_turn', turn.id) };
+}
+/** A transport that records every send; `fail` rejects the sends it matches. */
+function recorder(fail = (_content) => false) {
+  const sent = [];
+  const sendMessage = async (jid, content) => {
+    sent.push([jid, content]);
+    if (fail(content)) throw Error('reaction refused');
+    return { key: { id: 'sent-' + sent.length } };
+  };
+  return { sent, sendMessage };
+}
+
+it("reacts to the contact's own message just before the reply, and only once", async () => {
+  const { d, key } = await answered('wa-react', 'in-1', async () => '[react:🎉] Lovely, see you there.');
+  const transport = recorder();
+  await flush(d, transport);
+  await flush(d, transport);
+  const reactKey = { remoteJid: key.remoteJid, fromMe: false, id: 'in-1' };
+  assert.deepEqual(transport.sent, [
+    [key.remoteJid, { react: { text: '🎉', key: reactKey } }],
+    [key.remoteJid, { text: 'Lovely, see you there.' }],
+  ]);
+});
+
+it('still delivers the reply when the reaction is refused', async () => {
+  const { d, key, project } = await answered('wa-react-fail', 'in-2', async () => '[react:👍] Done.');
+  const transport = recorder((content) => 'react' in content);
+  await flush(d, transport);
+  assert.deepEqual(transport.sent.at(-1), [key.remoteJid, { text: 'Done.' }]);
+  const [delivery] = await svc.store.list('assistant_delivery', { project });
+  assert.notEqual(delivery.state, 'queued');
+});
+
+it('sends only the reply when the model asked for no reaction or one that is not allowed', async () => {
+  const { d, key } = await answered('wa-react-none', 'in-3', async () => '[react:🖕] The class is at 18:00.');
+  const transport = recorder();
+  await flush(d, transport);
+  assert.deepEqual(transport.sent, [[key.remoteJid, { text: 'The class is at 18:00.' }]]);
+});
+
+it("keeps the contact's message id sealed, never in the clear", async () => {
+  const { turn, project } = await answered('wa-react-seal', 'in-secret-4', async () => 'Ok.');
+  assert.ok(turn.inbound);
+  const rows = [turn, ...(await svc.store.list('assistant_delivery', { project }))];
+  assert.doesNotMatch(JSON.stringify(rows), /in-secret-4/);
+});

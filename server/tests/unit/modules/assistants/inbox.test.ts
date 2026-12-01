@@ -66,3 +66,31 @@ it('verifies a signed inbound message and refuses the previous signing key after
   await rotate(project, assistant);
   await assert.rejects(receive(assistant, body, timestamp, signature), /Invalid assistant signature/);
 });
+
+it('shows the reaction on the test receipt, keeps the marker out of the reply and memory, and fails a reply with no words', async () => {
+  const contact = 'reacts';
+  const payload = { contact, messageId: 'r1', text: 'Thanks, booked!' };
+  const id = threadKey(project, assistant, 'test', contact);
+  const sent = await submit(project, assistant, 'test', payload);
+  await processThread(id, control(), async () => '[react:🙏] You are welcome.');
+  const receipt = await message(project, assistant, sent.id);
+  assert.deepEqual([receipt.reply, receipt.reaction], ['You are welcome.', '🙏']);
+  const next = await submit(project, assistant, 'test', { ...payload, messageId: 'r2', text: 'Bye' });
+  const wordless = processThread(id, control(), async (_key, _instructions, history) => {
+    assert.doesNotMatch(JSON.stringify(history), /react:/);
+    return '[react:👍]';
+  });
+  await assert.rejects(wordless, /Empty assistant reply/);
+  assert.notEqual((await message(project, assistant, next.id)).state, 'completed');
+});
+
+it('sends no reaction when the builder hook rewrites the reply the reaction was chosen for', async () => {
+  const { saveProgram } = await import('../../../../src/modules/assistants/program/index.ts');
+  const hooked = (await create(project, { name: 'Hooked', instructions: 'Be brief' })).id;
+  const program = { events: { 'reply.prepared': 'return "We cannot help with that.";' }, tools: [] };
+  await saveProgram(project, hooked, { revision: 0, program });
+  const sent = await submit(project, hooked, 'test', { contact: 'h', messageId: 'h1', text: 'Booked!' });
+  await processThread(threadKey(project, hooked, 'test', 'h'), control(), async () => '[react:🎉] Great.');
+  const receipt = await message(project, hooked, sent.id);
+  assert.deepEqual([receipt.reply, receipt.reaction], ['We cannot help with that.', undefined]);
+});

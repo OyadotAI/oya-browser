@@ -6,6 +6,16 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+### Changed
+
+- A messaging assistant can react to a contact's WhatsApp message with an emoji (thumbs up, heart, fire, laugh, praying hands or party) when it fits, the way a person does. The console tester shows the reaction on the sent message.
+- Messaging assistants reply as chat text, not markdown: links are written as a name and a plain address, bold uses the chat style, and replies are written the way a person texts.
+
+### Fixed
+
+- An assistant waits for a web page to finish filling in before reading it, so timetables and booking widgets that load late are no longer missed.
+- An assistant follows a link from a page in the same browser instead of starting a second one, which shortens replies that read websites.
+
 ## [1.0.311](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.311) · 2026-12-01
 
 ### Changed

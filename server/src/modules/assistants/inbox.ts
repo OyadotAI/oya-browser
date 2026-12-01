@@ -46,10 +46,10 @@ export async function submitTurn(tx, project, assistant, channel, body, device =
   const text = field(body, 'text', LIMITS.text);
   const contact = field(body, 'contact', LIMITS.contact);
   const thread = threadKey(project, assistant, device?.generation || channel, contact);
-  const id = digest(thread, field(body, 'messageId', LIMITS.contact));
+  const messageId = field(body, 'messageId', LIMITS.contact);
   const agent = await lockAssistant(tx, project, assistant);
-  const row = { id, project, assistant, identity: thread, channel };
-  const address = device ? await addressOf(tx, device, row, body.address || contact, agent) : {};
+  const row = { id: digest(thread, messageId), project, assistant, identity: thread, channel };
+  const address = device ? await addressOf(tx, device, row, { body, contact, messageId }, agent) : {};
   return address ? accept(tx, { ...row, ...address }, text) : null;
 }
 /** Resolve a verified identity only after deduplicating by its original channel. */
@@ -167,11 +167,14 @@ async function unlink(tx, project, target) {
 }
 
 /** Bind received and outbound messages to the verified linked device. */
-async function addressOf(tx, device, row, contact, agent) {
+async function addressOf(tx, device, row, { body, contact, messageId }, agent) {
   const live = await current(tx, device);
   const senderPhone = device.phone ? pack('wa-sender', row, device.phone) : undefined;
   if (!permits(agent, live, { ...row, senderPhone })) return null;
   const calendarIdentity =
     device.senderLid && digest(row.project, row.assistant, device.generation, 'wa-lid', device.senderLid);
-  return { generation: device.generation, senderPhone, calendarIdentity, address: pack('wa-address', row, contact) };
+  // The contact's own message id, sealed like their address: a reaction has to name the message it lands on.
+  const address = pack('wa-address', row, body.address || contact);
+  const sealed = { address, inbound: pack('wa-inbound', row, messageId) };
+  return { generation: device.generation, senderPhone, calendarIdentity, ...sealed };
 }

@@ -5,6 +5,7 @@ import { CornerDownLeft, MessagesSquare } from 'lucide-react';
 import { api, errorMessage } from '@/lib/api-client';
 /** Saved turn read while waiting for the worker. */
 interface Turn {
+  /** The emoji the assistant put on the contact's message, if any. */ reaction?: string;
   /** Continue polling until a committed terminal observer finishes. */ tracePending?: boolean;
   /** Safe execution summary on private test messages. */ trace?: {
     /** Display or callable name used to identify this entry. */ name: string;
@@ -92,14 +93,37 @@ function useTester(apiKey: string, id: string) {
   return { send, text, sent, edit, busy, waiting, turn, error, retry };
 }
 
+/** The contact's message, with the assistant's reaction pinned to its corner the way a chat app shows one. */
+function SentBubble({
+  text,
+  reaction,
+}: {
+  /** What the tester sent. */ text: string;
+  /** The emoji the assistant reacted with, when it did. */ reaction?: string;
+}) {
+  return (
+    <div className="relative ml-auto max-w-[90%]">
+      <p className="whitespace-pre-wrap wrap-anywhere rounded-2xl rounded-br-sm border border-border bg-bg-card px-4 py-2.5">
+        {text}
+      </p>
+      {reaction && (
+        <span
+          role="img"
+          aria-label={'Assistant reacted ' + reaction}
+          className="absolute -bottom-2.5 left-2 rounded-full border border-border bg-bg-card px-1.5 text-sm leading-6"
+        >
+          {reaction}
+        </span>
+      )}
+    </div>
+  );
+}
 /** Present the last accepted test and its result without calling a channel gateway. */
 function Exchange({ test }: { /** Accepted test and its current receipt. */ test: ReturnType<typeof useTester> }) {
   if (!test.sent) return null;
   return (
     <div className="grid gap-3 rounded-xl bg-bg-sunken p-4" aria-label="Last test">
-      <p className="ml-auto max-w-[90%] whitespace-pre-wrap wrap-anywhere rounded-2xl rounded-br-sm border border-border bg-bg-card px-4 py-2.5">
-        {test.sent}
-      </p>
+      <SentBubble text={test.sent} reaction={test.turn?.reaction} />
       <p className="max-w-[95%] whitespace-pre-wrap wrap-anywhere text-text-secondary" aria-live="polite">
         {test.turn?.reply ||
           (test.waiting

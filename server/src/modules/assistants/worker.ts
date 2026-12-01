@@ -1,4 +1,5 @@
 /** Recoverable text turn processor. Expired in-flight calls fail closed to avoid duplicate model charges. */
+import { splitReaction } from './chat-format.ts';
 import { randomUUID } from 'node:crypto';
 import { control } from '../control/service.ts';
 import {
@@ -51,7 +52,8 @@ async function finish(tx, job, reply: string | null) {
 
   prepareTrace(job, reply);
   advance(tx, thread, text, job.private ? null : reply);
-  return saveResult(tx, { ...job.turn, ...(job.fence && { calendarFence: job.fence }) }, text, reply, job.private);
+  const turn = { ...job.turn, ...(job.fence && { calendarFence: job.fence }) };
+  return saveResult(tx, turn, { text, reply, reaction: reply && !job.private ? job.reaction : undefined }, job.private);
 }
 /** The test client can keep polling a committed reply while its terminal observer finishes. */
 function prepareTrace(job, reply) {
@@ -62,11 +64,11 @@ function prepareTrace(job, reply) {
   if (pending) job.turn.traceUntil = Date.now() + PROGRAM_LIMIT.wall;
 }
 /** Publish the saved reply and delivery atomically. */
-async function saveResult(tx, turn, text, reply, privateCalendar) {
+async function saveResult(tx, turn, { text, reply, reaction }, privateCalendar) {
   const state = reply ? 'completed' : 'failed';
-  const payload = resultPayload(turn, text, reply, privateCalendar);
+  const payload = resultPayload(turn, text, reply, privateCalendar, reaction);
   tx.put('assistant_turn', turn.id, { ...turn, state, ...payload, expiresAt: Date.now() + RECEIPT_TTL_MS });
-  const queued = await outbox(tx, turn, reply, !privateCalendar);
+  const queued = await outbox(tx, turn, reply, !privateCalendar, reaction);
   notify(tx, turn, state);
   return { state, queued, value: payload.value };
 }
@@ -143,8 +145,14 @@ async function programmedReply(service, job, text, answer) {
   const input = { text, channel: job.turn.channel };
   const received = program.events['message.received'] ? await event(program, 'message.received', input, job.trace) : {};
   let reply = received.reply ?? (await modelReply(service, job, text, answer, program, received.context));
-  if (program.events['reply.prepared']) reply = await event(program, 'reply.prepared', { ...input, reply }, job.trace);
+  if (program.events['reply.prepared']) reply = await prepared(program, job, { ...input, reply });
   return reply.slice(0, LIMITS.text);
+}
+/** The builder's hook may rewrite the reply; a reaction chosen for the model's own words does not go out with different ones. */
+async function prepared(program, job, input) {
+  const reply = await event(program, 'reply.prepared', input, job.trace);
+  if (reply !== input.reply) job.reaction = undefined;
+  return reply;
 }
 /** Start observing only after privileged commands have been excluded. */
 async function started(program, job) {
@@ -170,10 +178,12 @@ async function saveTrace(tx, job, committedValue) {
 async function modelReply(service, job, text, answer, program, context) {
   const key = service.projectKey(job.project);
   const definition = view(job.agent);
-  const skills = job.skills;
-  const instructions = [definition.instructions, ...skills.map((s) => s.name + '\n' + s.instructions)].join('\n\n');
+  const instructions = [definition.instructions, ...job.skills.map((s) => s.name + '\n' + s.instructions)].join('\n\n');
   const options = replyOptions(job, definition, program, context);
-  return (await answer(key, instructions, memory(job.thread), text, options)).slice(0, LIMITS.text);
+  const { text: reply, reaction } = splitReaction(await answer(key, instructions, memory(job.thread), text, options));
+  if (!reply) throw Error('Empty assistant reply');
+  job.reaction = reaction;
+  return reply.slice(0, LIMITS.text);
 }
 /** Freeze the assistant settings used by the current turn. */
 function replyOptions(job, definition, program, context) {
