@@ -73,9 +73,9 @@ jobs:
     - name: Install browser dependencies
       run: cd browser && npm ci
 
-    # Widevine VMP signing (castLabs EVS), so Netflix and other DRM video play in the release. Without the account
-    # the build ships unsigned with a warning: Widevine loads, but those services refuse it. The signing itself runs
-    # inside electron-builder (browser/build/widevine-vmp.cjs), which fails the build once this sign-in succeeded.
+    # Widevine VMP signing (castLabs EVS), so Netflix and other DRM video play in the release. A release never ships
+    # unsigned: missing secrets or a failed sign-in stop the job here, and a failed signing inside electron-builder
+    # (browser/build/widevine-vmp.cjs, required by OYA_VMP_REQUIRED) stops it there.
     - uses: actions/setup-python@v6
       with:
         python-version: '3.12'
@@ -87,8 +87,8 @@ jobs:
         EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
       run: |
         if [ -z "$EVS_ACCOUNT_NAME" ] || [ -z "$EVS_PASSWD" ]; then
-          echo "::warning title=No Widevine VMP signing::EVS_ACCOUNT_NAME and EVS_PASSWD are not set. Netflix will refuse this build."
-          exit 0
+          echo "::error title=No Widevine VMP signing::EVS_ACCOUNT_NAME or EVS_PASSWD is empty. Set both repository secrets (castLabs EVS account) and release again."
+          exit 1
         fi
         python -m pip install --upgrade castlabs-evs
         python -m castlabs_evs.account reauth -A "$EVS_ACCOUNT_NAME" -P "$EVS_PASSWD"
@@ -216,9 +216,9 @@ jobs:
     - name: Install browser dependencies
       run: cd browser && npm ci
 
-    # Widevine VMP signing (castLabs EVS), so Netflix and other DRM video play in the release. Without the account
-    # the build ships unsigned with a warning: Widevine loads, but those services refuse it. The signing itself runs
-    # inside electron-builder (browser/build/widevine-vmp.cjs), which fails the build once this sign-in succeeded.
+    # Widevine VMP signing (castLabs EVS), so Netflix and other DRM video play in the release. A release never ships
+    # unsigned: missing secrets or a failed sign-in stop the job here, and a failed signing inside electron-builder
+    # (browser/build/widevine-vmp.cjs, required by OYA_VMP_REQUIRED) stops it there.
     - uses: actions/setup-python@v6
       with:
         python-version: '3.12'
@@ -230,8 +230,8 @@ jobs:
         EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
       run: |
         if [ -z "$EVS_ACCOUNT_NAME" ] || [ -z "$EVS_PASSWD" ]; then
-          echo "::warning title=No Widevine VMP signing::EVS_ACCOUNT_NAME and EVS_PASSWD are not set. Netflix will refuse this build."
-          exit 0
+          echo "::error title=No Widevine VMP signing::EVS_ACCOUNT_NAME or EVS_PASSWD is empty. Set both repository secrets (castLabs EVS account) and release again."
+          exit 1
         fi
         python -m pip install --upgrade castlabs-evs
         python -m castlabs_evs.account reauth -A "$EVS_ACCOUNT_NAME" -P "$EVS_PASSWD"

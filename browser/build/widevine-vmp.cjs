@@ -3,8 +3,8 @@
  * Disney+) accept it. Unsigned, the castLabs Electron still loads Widevine, but those services refuse to play.
  * macOS signs after pack and before codesign, so Apple's seal covers the VMP signature; Windows signs after
  * Authenticode, which would otherwise invalidate it. Needs `pip install castlabs-evs` and an account signed in with
- * `python -m castlabs_evs.account reauth`. Once the release workflow has signed in (OYA_VMP_REQUIRED) a failed signing
- * fails the build; otherwise, as locally, it warns and goes on.
+ * `python -m castlabs_evs.account reauth`. In CI, or once the release workflow has signed in (OYA_VMP_REQUIRED), a
+ * failed signing fails the build, so a release never ships unsigned; locally it warns and goes on.
  */
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -19,7 +19,7 @@ function sign(appOutDir, run = execFileSync, env = process.env) {
   try {
     run(PYTHON, ['-m', 'castlabs_evs.vmp', 'sign-pkg', appOutDir], { stdio: 'inherit' });
   } catch (error) {
-    if (env.OYA_VMP_REQUIRED) throw error;
+    if (env.OYA_VMP_REQUIRED || env.CI) throw error;
     console.warn(`[widevine] VMP signing skipped (${error.message}): Netflix will refuse this build.`);
   }
 }

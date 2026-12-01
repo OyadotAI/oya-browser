@@ -30,13 +30,14 @@ test('Windows signs after Authenticode, never after pack', () => {
   assert.deepEqual(calls.map((call) => call.at(-1)), ['win']);
 });
 
-test('a failed signing warns locally but fails a release that signed in to EVS', (t) => {
+test('a failed signing warns locally but fails a release that signed in to EVS, and any CI build', (t) => {
   const fail = () => {
     throw new Error('no evs');
   };
   t.mock.method(console, 'warn', () => {});
   assert.doesNotThrow(() => afterPack.sign('app', fail, {}));
   assert.throws(() => afterPack.sign('app', fail, { OYA_VMP_REQUIRED: '1' }), /no evs/);
+  assert.throws(() => afterPack.sign('app', fail, { CI: 'true' }), /no evs/, 'any CI build fails rather than ship unsigned');
 });
 
 test("each arch's app loses castLabs' signatures before the universal merge, which refuses files that differ", (t) => {
