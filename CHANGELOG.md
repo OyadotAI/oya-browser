@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+- Ships what 1.0.303 listed, whose build stopped at a version check that misread the Widevine Electron's version. The desktop also keeps Chromium's background network traffic off; only the Widevine module's own download stays on.
+
 ## [1.0.303](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.303) · 2026-12-01
 
 - Netflix, Disney+ and other protected video play in the desktop app. It now ships with Widevine, and release builds are signed for it. Netflix streams up to 720p outside Chrome, Edge and Safari.

@@ -19,9 +19,14 @@ const patched = {
 const undiciPatched = { 6: '6.29.1', 7: '7.30.1', 8: '8.12.2' };
 /** The four independent installation roots checked by GitHub and CI. */
 const directories = ['', 'server/', 'ui/', 'browser/'];
-/** Only releases are accepted; a prerelease cannot silently satisfy a fixed security floor. */
-const atLeast = (version, floor) =>
-  /^\d+\.\d+\.\d+$/.test(version) && version.localeCompare(floor, 'en', { numeric: true }) >= 0;
+/**
+ * Only releases are accepted; a prerelease cannot silently satisfy a fixed security floor. Build metadata is not a
+ * prerelease and does not change precedence (semver), so castLabs' Widevine Electron "44.10.1+wvcus" is 44.10.1.
+ */
+const atLeast = (version, floor) => {
+  const release = version.split('+')[0];
+  return /^\d+\.\d+\.\d+$/.test(release) && release.localeCompare(floor, 'en', { numeric: true }) >= 0;
+};
 
 for (const directory of directories) {
   test(`${directory || 'root/'} lockfile contains no affected security dependency versions`, () => {
