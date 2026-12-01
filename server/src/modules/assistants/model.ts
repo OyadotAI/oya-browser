@@ -177,7 +177,14 @@ async function toolValue(ctx, call, { feeds: { read, news }, urls }) {
 async function runTool(ctx, call) {
   const name = call.function?.name;
   if (!ctx.program.tools.some((t) => t.name === name)) throw Error('Unknown assistant tool.');
-  return invoke(ctx.program, name, parseArgs(call.function.arguments), ctx.trace, ctx.signal);
+  return invoke(ctx.program, name, parseArgs(call.function.arguments), ctx.trace, ctx.signal).catch((e) =>
+    toolError(ctx, e),
+  );
+}
+/** A builder function that failed tells the model so, and the contact still gets an honest reply; a cancelled turn still stops. */
+function toolError(ctx, e) {
+  ctx.signal?.throwIfAborted();
+  return { error: e.message };
 }
 /** The browse call's url argument; malformed provider arguments mean no choice was made. */
 function requestedUrl(call) {
@@ -275,11 +282,21 @@ async function chooseSource(ctx, text, links) {
   const index = Number(value);
   return /^\d+$/.test(value) && index < links.length ? index : undefined;
 }
+/**
+ * Only an address the builder listed, exactly as listed, opens on the assistant's signed-in profile. A link a
+ * contact sends, a link followed from a page and a web search always get a fresh browser: the contact's words
+ * steer which link is followed, so a followed link must never be read with the owner's login.
+ */
+function destination(ctx, input) {
+  const signedIn = allowedUrl(ctx.allowed, input.url) !== undefined;
+  return signedIn ? { ...input, signedIn } : input;
+}
 /** Fence every allocation, including late continuations after provider cancellation. */
 function visit(ctx, turn, input) {
   ctx.signal.throwIfAborted();
-  return during(ctx.program, 'browser', { mode: input.url ? 'url' : 'query' }, ctx.trace, ctx.signal, () =>
-    ctx.providers.lookup(ctx.key, turn, input),
+  const mode = input.url ? 'url' : 'query';
+  return during(ctx.program, 'browser', { mode }, ctx.trace, ctx.signal, () =>
+    ctx.providers.lookup(ctx.key, turn, destination(ctx, input)),
   );
 }
 /** Empty provider output is never a successful delivery. */

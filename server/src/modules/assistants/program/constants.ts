@@ -13,6 +13,8 @@ export const PROGRAM_LIMIT = {
   output: 8_000,
   envelope: 64_000,
   time: 120,
+  /** Parsing the model arguments and attached data inside the guest, before the function's own time starts. */
+  load: 1_000,
   /** Includes queue-independent thread startup and WASM initialization under host load. */
   wall: 10_000,
   memory: 8_388_608,

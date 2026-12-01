@@ -6,6 +6,16 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+### Changed
+
+- Messaging assistants read websites on a standard Oya Cloud browser, started the way any app starts one. On the hosted service these reads were refused before a browser started.
+- An assistant with a browser profile opens the exact addresses listed in its own data on that profile, signed in. Links a contact sends, followed links and web searches still use a fresh browser with no logins.
+
+### Fixed
+
+- An assistant function's time limit no longer counts loading its attached data, which made functions with large data time out.
+- When an assistant function fails, the assistant is told and still replies, instead of the contact getting no answer.
+
 ## [1.0.310](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.310) · 2026-12-01
 
 ### Changed

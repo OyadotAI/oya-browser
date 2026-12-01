@@ -298,3 +298,17 @@ it('saves bounded function data and isolates it from arguments, other functions 
   );
   assert.equal((await readProgram(project, id)).revision, 1);
 });
+
+it('gives a function its full time after its attached data is loaded, and still stops one that overruns', async () => {
+  const { id } = await create(project, base);
+  const data = { rows: Array.from({ length: 5_000 }, (_, i) => ['Venue ' + i, 'BA1']) };
+  const busy = (ms) => `const t = Date.now(); while (Date.now() - t < ${ms}) {} return data.rows.length;`;
+  const run = (ms) => {
+    const program = { events: {}, tools: [{ ...fn, data, code: busy(ms) }] };
+    return previewProgram(project, id, { program, kind: 'tool', name: fn.name, input: { name: 'x' } });
+  };
+  assert.equal((await run(80)).output, 5_000);
+  const over = await run(400);
+  assert.equal(over.ok, false);
+  assert.match(over.error, /execution limit/);
+});

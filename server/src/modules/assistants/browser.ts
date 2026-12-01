@@ -1,7 +1,7 @@
-/** Read a public page through an isolated, governed Oya browser owned only by this turn. */
+/** Read a public page through a fresh Oya Cloud browser owned only by this turn, started the way any app starts one. */
 import { profileSettings } from './profiles.ts';
 import { view } from './records.ts';
-import { publicPersonaId } from '../personas/index.ts';
+import { isPublicPersona, publicPersonaId } from '../personas/index.ts';
 import { bookProvision } from '../browsers/lifecycle/provision.ts';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as pause } from 'node:timers/promises';
@@ -10,14 +10,14 @@ import { assertSafeTarget, isPrivateAddress } from '../../platform/net-guard.ts'
 import { QUOTAS } from '../../platform/limits.ts';
 import { Status } from '../../platform/http-status.ts';
 import { control, terminal } from '../control/service.ts';
-import { createManaged, managedConfigured } from '../control/managed.ts';
+import { createSandbox, isConfigured as sandboxConfigured } from '../../drivers/sandbox.ts';
 import { isUnclaimedAgentKey } from '../auth/service.ts';
 import { analysisText } from '../agent/element-index.ts';
 import { ROUTINE_SELF_URL } from '../routines/constants.ts';
 import { LOOKUP_MS, PAGE_CHARS, READY_POLL_MS, SEARCH_LINKS } from './constants.ts';
 import { admitLookup } from './lookup-admission.ts';
 
-/** Reject credentials and private destinations before provisioning, then enforce the same boundary at managed egress. */
+/** Reject credentials, ports and private destinations before any browser is provisioned. */
 export async function destination(input) {
   const url = input.url ? new URL(input.url) : new URL('https://search.yahoo.com/search');
   if (!input.url) url.searchParams.set('p', String(input.query || '').slice(0, PAGE_CHARS));
@@ -26,13 +26,17 @@ export async function destination(input) {
   if (!addresses.length || addresses.some(isPrivateAddress)) throw Error('Private address');
   return url;
 }
-/** Pin the browser to the user's project and a fresh profile with no credentials or shared cookies. */
-async function allocate(key, turn) {
-  if (!managedConfigured() || (await isUnclaimedAgentKey(key))) throw Error('Browser unavailable');
+/**
+ * Pin the browser to the user's project. A builder-listed address opens on the assistant's own browser profile,
+ * signed in as the builder left it; every other read gets a fresh identity with no credentials or shared cookies.
+ */
+async function allocate(key, turn, input) {
+  if (!sandboxConfigured(key) || (await isUnclaimedAgentKey(key))) throw Error('Browser unavailable');
   await container.billing.entitlements.admitCloud(key, 1);
   const id = randomUUID();
-  const persona = publicPersonaId(id);
-  return remember(turn, id, persona, await profileSettings(key, turn.browserProfileId));
+  const settings = await profileSettings(key, turn.browserProfileId);
+  const profile = input.signedIn && settings ? turn.browserProfileId : null;
+  return remember(turn, id, profile || publicPersonaId(id), settings);
 }
 /** Identify the temporary profile and session to dispose after this turn. */
 const lookupRow = (turn, id, persona) => ({
@@ -49,30 +53,23 @@ async function remember(turn, id, persona, settings) {
   await control().store.transact((tx) => tx.put('assistant_lookup', id, row));
   return row;
 }
-/** Admit under project quotas and policy, recording the cleanup descriptor before container creation. */
-async function launch(key, row, host) {
-  const options = reservation(row, host);
-  const s = await control().reserve(key, options);
+/** Admit under the project's own browser quotas, exactly as a start through the API is, then launch the sandbox. */
+async function launch(key, row) {
+  await control().reserve(key, reservation(key, row));
   await control().assertProvisioning(key, row.id);
-  const made = await createManaged(spec(key, row, s.policies));
+  const made = await createSandbox({ apiKey: key, browserId: row.id, persona: row.persona, name: LOOKUP_NAME });
   bookProvision(key, 1, [made], []);
   await control().complete(key, row.id, Status.CREATED, { id: row.id, status: 'starting' });
 }
-/** Bind each reservation to its original host and account limits. */
-function reservation(row, host) {
-  const provider = 'oya-selfhosted';
-  const request = { provider, governed: true, policy: { allowedHosts: [host], redactRecording: true } };
-  const limits = { maxConcurrent: QUOTAS.browsers, hourlyLimit: QUOTAS.sandboxesPerHour };
-  return { id: row.id, persona: row.persona, provider, managed: true, meterCloud: true, request, ...limits };
+/** What the project sees this browser called while it is open. */
+const LOOKUP_NAME = 'Assistant web lookup';
+/** A standard Oya Cloud browser under the reservation's own id, held to its profile's own cap on open browsers. */
+function reservation(key, row) {
+  const personaLimit = container.personas.get(key, row.persona)?.maxConcurrent;
+  const limits = { personaLimit, maxConcurrent: QUOTAS.browsers, hourlyLimit: QUOTAS.sandboxesPerHour };
+  const provider = 'oya-cloud';
+  return { id: row.id, persona: row.persona, provider, managed: true, request: { provider }, ...limits };
 }
-/** The fleet receives the exact admitted session and its effective policies. */
-const spec = (apiKey, row, policies) => ({
-  apiKey,
-  browserId: row.id,
-  persona: row.persona,
-  name: 'Assistant web lookup',
-  policies,
-});
 /** Confirm the turn and its device generation still own a live lookup. */
 async function live(row) {
   if (Date.now() >= row.until) throw Error('Browser lookup timed out');
@@ -108,12 +105,16 @@ function invoke(key, row, action, params) {
     body: JSON.stringify({ action, params }),
   });
 }
-/** A governed browser may finish enrolling after its container starts. */
+/** A browser that enrolled as anything but the reserved identity, such as the key's default profile, is never read from. */
+function sameIdentity(session, row) {
+  if (session.persona && session.persona !== row.persona) throw Error('Browser identity changed');
+}
+/** The browser dials in on its own a little after its sandbox starts. */
 async function connected(key, row) {
   for (;;) {
     await live(row);
     const s = await control().session(key, row.id);
-    if (s.state === 'ready') return;
+    if (s.state === 'ready') return sameIdentity(s, row);
     if (terminal.has(s.state) || s.state === 'cleanup_pending') throw Error('Browser stopped');
     await pause(READY_POLL_MS);
   }
@@ -124,11 +125,17 @@ async function read(key, row, url) {
   await command(key, row, 'navigate', { url: url.href });
   return rendered(key, row, url);
 }
+/** The observed page is the requested host on a standard port: a redirect to another host or to a service port is never read. */
+function onSite(observed, url) {
+  if (!observed) return false;
+  const seen = new URL(observed);
+  return seen.hostname === url.hostname && !seen.port;
+}
 /** Wait for the requested host's document instead of returning a previous page. */
 async function rendered(key, row, url) {
   for (;;) {
     const data = await command(key, row, 'analyze', { format: 'markdown' });
-    if (data?.url && new URL(data.url).hostname === url.hostname && (data.markdown?.trim() || data.blocks?.length)) {
+    if (onSite(data?.url, url) && (data.markdown?.trim() || data.blocks?.length)) {
       return { url: data.url, text: analysisText(data).slice(0, PAGE_CHARS), links: sourceLinks(data) };
     }
     await pause(READY_POLL_MS);
@@ -164,13 +171,16 @@ const stillLive = (row) =>
 export async function lookup(key, turn, input) {
   const url = await destination(input);
   await admitLookup(control().store, turn);
-  const row = await allocate(key, turn);
-  return visit(key, row, url).finally(() => retire(key, row).catch(() => {}));
+  const row = await allocate(key, turn, input);
+  const page = await visit(key, row, url).finally(() => retire(key, row).catch(() => {}));
+  return isPublicPersona(row.persona) ? page : withoutTokenLinks(page);
 }
+/** A page read signed in offers no link carrying a query or fragment, where a site puts one-time export and share tokens. */
+const withoutTokenLinks = (page) => ({ ...page, links: page.links.filter((link) => !/[?#]/.test(link.url)) });
 /** Only an active turn can provision its temporary browser. */
 async function visit(key, row, url) {
   await live(row);
-  await launch(key, row, url.hostname);
+  await launch(key, row);
   return read(key, row, url);
 }
 

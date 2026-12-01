@@ -231,10 +231,10 @@ it('traces real provider calls and repeated workflow steps in execution order', 
     ],
   );
   const failed = runtimeTrace(true);
-  await assert.rejects(run([{ ...tool, code: 'throw Error("private")' }, flow], failed));
+  await run([{ ...tool, code: 'throw Error("private")' }, flow], failed);
   const step = failed.find((e) => e.name === 'workflow.step.failed');
   assert.deepEqual([step.workflow, step.tool, step.step, step.reason], ['welcome', 'greet', 1, 'Operation failed']);
-  assert.equal(failed.at(-1).name, 'workflow.failed');
+  assert.ok(failed.some((e) => e.name === 'workflow.failed'));
   assert.doesNotMatch(JSON.stringify(failed), /private/);
 });
 
@@ -335,12 +335,12 @@ const browse = (args) => ({
 it('opens a model-chosen URL only when it is in builder-attached function data', async () => {
   const f = fake([browse({ url: 'http://www.gbyogabath.co.uk/' }), { content: 'Hatha at 14:00.' }]);
   await respond(key, 'Brief', [], 'Afternoon', { ...job, program: directory }, f.services);
-  assert.deepEqual(f.pages, [{ url: 'http://www.gbyogabath.co.uk/' }]);
+  assert.deepEqual(f.pages, [{ url: 'http://www.gbyogabath.co.uk/', signedIn: true }]);
 });
 it('accepts a bare host from the data once it is given a scheme', async () => {
   const f = fake([browse({ url: 'https://bare.example.test/' }), { content: 'Open.' }]);
   await respond(key, 'Brief', [], 'Afternoon', { ...job, program: directory }, f.services);
-  assert.deepEqual(f.pages, [{ url: 'https://bare.example.test/' }]);
+  assert.deepEqual(f.pages, [{ url: 'https://bare.example.test/', signedIn: true }]);
 });
 it('ignores a model URL the builder data never listed and plans a search instead', async () => {
   const f = fake([
@@ -375,7 +375,7 @@ it('follows one observed link from the allowlisted page by index', async () => {
     return { url: input.url, text: 'Welcome', links };
   };
   const reply = await respond(key, 'Brief', [], 'Afternoon', { ...job, program: directory }, f.services);
-  assert.deepEqual(f.pages, [{ url: 'http://www.gbyogabath.co.uk/' }, { url: timetable }]);
+  assert.deepEqual(f.pages, [{ url: 'http://www.gbyogabath.co.uk/', signedIn: true }, { url: timetable }]);
   assert.match(reply, /timetable/);
 });
 it('on a failed read answers once without tools and without the canned string', async () => {
@@ -408,7 +408,7 @@ it('keeps the loaded venue page when choosing a link from it fails', async () =>
   };
   const reply = await respond(key, 'Brief', [], 'Afternoon', { ...job, program: directory }, f.services);
   assert.match(reply, /^Classes listed\./);
-  assert.deepEqual(f.pages, [{ url: 'http://www.gbyogabath.co.uk/' }]);
+  assert.deepEqual(f.pages, [{ url: 'http://www.gbyogabath.co.uk/', signedIn: true }]);
 });
 /** A directory with three Bath venues, as the find function returns them. */
 const venues = ['https://a.test/', 'https://b.test/', 'https://c.test/', 'https://d.test/'];
@@ -433,7 +433,7 @@ it('searches the directory then reads a found venue in the same reply', async ()
   const f = fake([batch(['find', {}]), batch(['read_public_web', { url: venues[0] }]), { content: 'Yoga at 14:00.' }]);
   plainPages(f);
   const reply = await respond(key, 'Brief', [], 'Yoga in Bath', { ...job, program: venueDirectory }, f.services);
-  assert.deepEqual(f.pages, [{ url: venues[0] }]);
+  assert.deepEqual(f.pages, [{ url: venues[0], signedIn: true }]);
   assert.match(reply, /^Yoga at 14:00\.\nhttps:\/\/a\.test\/$/);
 });
 it('reads up to three distinct builder venues in one reply', async () => {
@@ -473,7 +473,7 @@ it('reads one destination once across rounds', async () => {
     { ...job, program: { ...venueDirectory, tools: [...venueDirectory.tools] } },
     f.services,
   );
-  assert.deepEqual(f.pages, [{ url: venues[0] }]);
+  assert.deepEqual(f.pages, [{ url: venues[0], signedIn: true }]);
 });
 it('never starts a read that cannot finish before the deadline', async (t) => {
   t.mock.timers.enable({ apis: ['Date'], now: 0 });
@@ -501,4 +501,23 @@ it('a later-round unlisted URL plans one search from the current message only', 
   await respond(key, 'Brief', history, 'Yoga in Bath', { ...job, program: venueDirectory }, f.services);
   assert.deepEqual(f.pages, [{ query: 'yoga bath' }]);
   assert.doesNotMatch(JSON.stringify(f.requests[2].messages), /memory-secret/);
+});
+
+it('tells the model a builder function failed and still replies', async () => {
+  const tool = { name: 'find', kind: 'function', inputs: ['q'], description: 'Find', code: 'throw Error("private")' };
+  const call = { id: 'one', function: { name: 'find', arguments: '{"q":"yoga"}' } };
+  const model = fake([{ tool_calls: [call] }, { content: 'I could not search just now.' }]);
+  const trace = [];
+  const out = await respond(
+    key,
+    'Brief',
+    [],
+    'Hi',
+    { ...job, trace, browse: false, program: { tools: [tool], events: {} } },
+    model.services,
+  );
+  assert.match(JSON.stringify(out), /could not search/);
+  const result = model.requests[1].messages.find((m) => m.role === 'tool');
+  assert.match(result.content, /JavaScript failed/);
+  assert.doesNotMatch(result.content, /private/);
 });
