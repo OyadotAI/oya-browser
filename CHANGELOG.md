@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+## [1.0.311](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.311) · 2026-12-01
+
 ### Changed
 
 - Messaging assistants read websites on a standard Oya Cloud browser, started the way any app starts one. On the hosted service these reads were refused before a browser started.
