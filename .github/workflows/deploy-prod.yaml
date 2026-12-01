@@ -38,10 +38,29 @@ jobs:
       contents: read
       id-token: write
 
+  # A server-only release has no new desktop app to build, sign and notarize, and
+  # the server deploy used to wait on a macOS runner for one. The image build
+  # carries the previous installers and update feeds forward when these are skipped.
+  desktop-changes:
+    name: Desktop changed since the last release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    outputs:
+      changed: ${{ steps.diff.outputs.changed }}
+    steps:
+      # Full history and tags, to diff the previous tag against this one.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: diff
+        run: bash k8s/scripts/desktop-changed.sh "${GITHUB_REF_NAME}" | tee -a "$GITHUB_OUTPUT"
+
   build-windows:
     name: Build Windows installer
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: ci
+    # Anything but an explicit "false" builds: a failed check must never skip a needed build.
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.ci.result == 'success' && needs.desktop-changes.outputs.changed != 'false' }}
+    needs: [ci, desktop-changes]
     environment: windows-signing
     runs-on: windows-latest
     timeout-minutes: 30
@@ -182,7 +201,8 @@ jobs:
 
   build-mac:
     name: Build macOS app
-    needs: ci
+    if: ${{ !cancelled() && needs.ci.result == 'success' && needs.desktop-changes.outputs.changed != 'false' }}
+    needs: [ci, desktop-changes]
     # Signed with the Developer ID certificate and notarized by Apple, both from
     # secrets, so a release no longer waits on a build on someone's own Mac.
     runs-on: macos-latest
