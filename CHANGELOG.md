@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+## [1.0.312](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.312) · 2026-12-01
+
 ### Changed
 
 - A messaging assistant can react to a contact's WhatsApp message with an emoji (thumbs up, heart, fire, laugh, praying hands or party) when it fits, the way a person does. The console tester shows the reaction on the sent message.
