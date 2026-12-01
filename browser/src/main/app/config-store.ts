@@ -38,6 +38,8 @@ export interface ConfigValues {
   mirroredFrom: string;
   /** The import waiting for Full Disk Access ('' for the default browser), resumed once Oya can read it. */
   pendingImport?: string;
+  /** The account the waiting import was asked for (accountOf), so another account never receives it. */
+  pendingImportAccount?: string;
   /** The key as the keychain sealed it, kept when it could not be opened this launch. */
   apiKeySealed?: string;
   /** The persona this browser asks the server for. */

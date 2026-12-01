@@ -6,6 +6,7 @@
 import type { MessageBoxOptions } from 'electron';
 import type { AppServices } from '../app/services.ts';
 import { OPEN_ACCESS_SETTINGS, NOT_NOW, FULL_DISK_ACCESS_PANE } from './constants.ts';
+import { accountOf } from '../app/saved-accounts.ts';
 
 /** The window to ask over, and the native dialog. */
 type Deps = Pick<AppServices, 'electron' | 'shell'>;
@@ -51,7 +52,7 @@ export class WaitingImport {
   /** Asks to allow access; on Open Settings, keeps `sourceId` waiting and opens the setting. */
   async ask(sourceId?: string): Promise<void> {
     if (!(await askForAccess(this.deps))) return;
-    this.deps.config.merge({ pendingImport: sourceId || '' });
+    this.deps.config.merge({ pendingImport: sourceId || '', pendingImportAccount: accountOf(this.deps.config.values) });
     this.deps.config.save();
     void this.deps.electron.shell.openExternal(FULL_DISK_ACCESS_PANE);
     this.resumeOnReturn();
@@ -67,9 +68,17 @@ export class WaitingImport {
     });
   }
 
-  /** Whether an import is waiting ('' is the default browser, so presence is the test). */
+  /**
+   * Whether an import is waiting for the account signed in now ('' is the default browser, so
+   * presence is the test). One asked for by another account is forgotten: a sign-out and another
+   * sign-in must never upload this machine's logins to an account that did not ask for them.
+   */
   waiting(): boolean {
-    return typeof this.deps.config.values.pendingImport === 'string';
+    const { pendingImport, pendingImportAccount } = this.deps.config.values;
+    if (typeof pendingImport !== 'string') return false;
+    if (pendingImportAccount === accountOf(this.deps.config.values)) return true;
+    this.clear();
+    return false;
   }
 
   /**
@@ -84,7 +93,7 @@ export class WaitingImport {
   /** Forgets the waiting import: the files were read, or the person started another import. */
   clear(): void {
     if (this.deps.config.values.pendingImport === undefined) return;
-    this.deps.config.merge({ pendingImport: undefined });
+    this.deps.config.merge({ pendingImport: undefined, pendingImportAccount: undefined });
     this.deps.config.save();
   }
 }

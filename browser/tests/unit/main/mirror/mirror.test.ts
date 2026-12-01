@@ -14,6 +14,7 @@ import {
   NOT_NOW,
 } from '../../../../src/main/mirror/constants.ts';
 import { startSentry } from '../../../../src/main/app/sentry.ts';
+import { accountOf } from '../../../../src/main/app/saved-accounts.ts';
 import { flush } from '../../support/fakes.cjs';
 
 /** What a capture of Chrome with two profiles returns. */
@@ -51,6 +52,11 @@ function captureReports(t: TestContext): unknown[] {
   start('https://k@o1.ingest.sentry.io/2');
   t.after(() => start(''));
   return captured;
+}
+
+/** Leaves an import of `source` waiting for the account signed in now, as Open Settings does. */
+function waitFor(ctx: any, source: string): void {
+  Object.assign(ctx.config.values, { pendingImport: source, pendingImportAccount: accountOf(ctx.config.values) });
 }
 
 /**
@@ -174,7 +180,7 @@ describe('Mirror', () => {
   it('finishes the waiting import on the next launch, after macOS made Oya quit and reopen', async () => {
     const capture = mock.fn(async () => CAPTURED);
     const { ctx, mirror } = mirrorWith({ capture });
-    ctx.config.values.pendingImport = 'edge';
+    waitFor(ctx, 'edge');
     await mirror.maybeRun();
     assert.equal(capture.mock.calls[0].arguments[1], 'edge');
     assert.equal(ctx.sent[0].type, 'mirror_persona');
@@ -184,7 +190,7 @@ describe('Mirror', () => {
   it('keeps the import waiting when the person comes back before macOS lets Oya read the files', async () => {
     let calls = 0;
     const { ctx, mirror } = refusedOnce({ answer: NOT_NOW });
-    ctx.config.values.pendingImport = 'edge';
+    waitFor(ctx, 'edge');
     (mirror as any).capture = async () => (calls++ < 1 ? Promise.reject(new Error(FULL_DISK_ACCESS)) : CAPTURED);
     await mirror.maybeRun();
     await flush();
@@ -197,15 +203,25 @@ describe('Mirror', () => {
   it('does not import again on the next sign-in after resuming a waiting import while pairing', async () => {
     const capture = mock.fn(async () => CAPTURED);
     const { ctx, mirror } = mirrorWith({ capture });
-    ctx.config.values.pendingImport = 'edge';
+    waitFor(ctx, 'edge');
     mirror.importOnConnect = true;
     await mirror.maybeRun();
     assert.equal(mirror.importOnConnect, false);
   });
 
+  it('never resumes a waiting import for another account that signed in since', async () => {
+    const capture = mock.fn(async () => CAPTURED);
+    const { ctx, mirror } = mirrorWith({ capture });
+    waitFor(ctx, 'edge');
+    ctx.config.values.apiKey = 'another-account';
+    await mirror.maybeRun();
+    assert.equal(capture.mock.calls.length, 0);
+    assert.equal(ctx.config.values.pendingImport, undefined);
+  });
+
   it('forgets a waiting import once the person starts another', async () => {
     const { ctx, mirror } = mirrorWith();
-    ctx.config.values.pendingImport = 'edge';
+    waitFor(ctx, 'edge');
     await mirror.reimport('chrome');
     assert.equal(ctx.config.values.pendingImport, undefined);
   });
