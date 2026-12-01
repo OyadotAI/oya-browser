@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+## [1.0.310](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.310) · 2026-12-01
+
 ### Changed
 
 - Messaging assistants can open venue and supplier websites listed in their own attached data, and follow one link from that page, instead of only searching the web. A failed page read now gets an honest reply rather than asking the contact to send a link.
