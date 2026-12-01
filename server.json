@@ -17,7 +17,7 @@
       ]
     }
   ],
-  "version": "1.0.303",
+  "version": "1.0.304",
   "remotes": [
     {
       "type": "streamable-http",
