@@ -362,9 +362,50 @@ function buildPermissionsBody() {
 `;
 }
 
+/**
+ * navigator.userAgentData as the identity's Chrome says it. Stock Electron's says only "Chromium", which sites read
+ * as an unknown browser (Webex sends it to its desktop app). The getters and the patched methods go through the
+ * mask, so they read as native; getHighEntropyValues keeps Chromium's own promise and only corrects the values.
+ * @param {object} meta - the native policy's userAgentMetadata (identity.ts): brands, fullVersionList, platform, ...
+ */
+function buildUserAgentDataBody(meta) {
+  return `
+  try {
+    const _ua = ${JSON.stringify(meta)};
+    const _uaProto = typeof NavigatorUAData === 'function' ? NavigatorUAData.prototype : null;
+    const _brandList = (list) => list.map((b) => ({ brand: b.brand, version: b.version }));
+    const _uaHigh = { architecture: _ua.architecture, bitness: _ua.bitness, model: _ua.model,
+      platformVersion: _ua.platformVersion, uaFullVersion: _ua.fullVersion, wow64: _ua.wow64,
+      formFactors: _ua.formFactors, mobile: _ua.mobile, platform: _ua.platform };
+    const _uaFix = (values) => {
+      if ('brands' in values) values.brands = _brandList(_ua.brands);
+      if ('fullVersionList' in values) values.fullVersionList = _brandList(_ua.fullVersionList);
+      for (const key of Object.keys(_uaHigh)) if (key in values) values[key] = key === 'formFactors' ? [..._uaHigh[key]] : _uaHigh[key];
+      return values;
+    };
+    if (_uaProto) {
+      _defineGetter(_uaProto, 'brands', Object.freeze(_brandList(_ua.brands)));
+      _defineGetter(_uaProto, 'mobile', _ua.mobile);
+      _defineGetter(_uaProto, 'platform', _ua.platform);
+      _patch(_uaProto, 'getHighEntropyValues', (orig) => function getHighEntropyValues(hints) {
+        return _apply(orig, this, arguments).then(_uaFix);
+      });
+      _patch(_uaProto, 'toJSON', (orig) => function toJSON() { return _uaFix(_apply(orig, this, arguments)); });
+    }
+  } catch {}
+`;
+}
+
 /** Stealth alone, for callers that do not need the fingerprint layer. */
 function buildStealthScript() {
   return `(function() {\n'use strict';\n${buildMaskPreamble()}\n${buildStealthBody()}\n})();`;
 }
 
-module.exports = { buildStealthScript, buildMaskPreamble, buildStealthBody, buildPasskeyBody, buildPermissionsBody };
+module.exports = {
+  buildStealthScript,
+  buildMaskPreamble,
+  buildStealthBody,
+  buildPasskeyBody,
+  buildPermissionsBody,
+  buildUserAgentDataBody,
+};

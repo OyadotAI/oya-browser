@@ -23,11 +23,18 @@ const COMMONJS = { include: [/\.c?js$/], strictRequires: true, ignoreDynamicRequ
  */
 const OUTPUT = { dynamicImportInCjs: false };
 
+/**
+ * The Sentry DSN the release build reports to, from SENTRY_DSN in its environment (deploy-prod.yaml). Empty, and so
+ * off, in every other build: a DSN in the source would report for every open-source and self-hosted copy.
+ */
+const SENTRY_DSN = JSON.stringify(process.env.SENTRY_DSN?.trim() ?? '');
+
 /** Bundled entries, each written to `<outDir>/<name>.js`. */
 const entry = (input: Record<string, string>, outDir: string, semanticsOnly = false) => ({
   define: {
     __OYA_WEBAUTHN_GROUP__: JSON.stringify(configuredAccessGroup()),
     __OYA_ANALYZER_SEMANTICS_ONLY__: JSON.stringify(semanticsOnly),
+    __OYA_SENTRY_DSN__: SENTRY_DSN,
   },
   build: { outDir, commonjsOptions: COMMONJS, rollupOptions: { input, output: OUTPUT } },
 });
@@ -38,6 +45,7 @@ const renderer = {
   base: './',
   publicDir: resolve('src/renderer/public'),
   plugins: [react()],
+  define: { __OYA_SENTRY_DSN__: SENTRY_DSN },
   build: {
     outDir: resolve('out/renderer'),
     rollupOptions: {

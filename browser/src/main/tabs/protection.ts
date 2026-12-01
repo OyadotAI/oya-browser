@@ -5,7 +5,8 @@ import { cpus } from 'node:os';
 import type { AppServices } from '../app/services.ts';
 import { buildInjectionScript, buildWorkerScript } from '../../../anonymity/inject.js';
 import { normalizeProxy, type ProxyConfig } from '../../anonymity/proxy.ts';
-import { personaIdentity } from '../identity/identity.ts';
+import { personaIdentity, hintHeaders } from '../identity/identity.ts';
+import { ClientHints } from '../identity/client-hints.ts';
 import { SIGN_IN_TAKEOVER } from '../shell/takeover-prompt.ts';
 import {
   isNativeEngine,
@@ -14,6 +15,7 @@ import {
   nativePolicyForHost,
   type ProtectedSession,
   type PreScriptPolicy,
+  type NativePolicy,
 } from '../native-policy/index.ts';
 import type { TabView } from './types.ts';
 /** Services needed to derive one complete immutable session policy. */
@@ -53,6 +55,8 @@ const NATIVE_INJECTION = {
  * own dialog, and the patched engine its own.
  */
 const STOCK_LACKS_ROAMING_PASSKEY_DIALOG = process.platform === 'darwin';
+/** The desktop behaviour every session's page source gets. */
+type NativeInjection = typeof NATIVE_INJECTION;
 /** Host-only startup identity before an authenticated persona is available. */
 function initialNativeProfile(session: Session) {
   const locale = Intl.DateTimeFormat().resolvedOptions().locale;
@@ -63,12 +67,21 @@ function initialNativeProfile(session: Session) {
   };
   return { navigator, locale, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
 }
+/**
+ * The injection options, and on stock Electron the policy's user-agent metadata: its page says only "Chromium" in
+ * navigator.userAgentData (sites such as Webex then treat it as an unsupported browser), so the page source says
+ * what Chrome says. The patched engine sets it natively, so its page source never carries it.
+ */
+interface Injection extends NativeInjection {
+  /** What navigator.userAgentData says, on stock Electron only. */
+  userAgentMetadata?: NativePolicy['userAgentMetadata'];
+}
 /** Semantic inputs shared by the document and worker source builders. */
 interface NativeSourceInput {
   /** Protected persona, absent before authentication. */
   profile: object | null;
   /** Browser-owned desktop behavior. */
-  injection: typeof NATIVE_INJECTION;
+  injection: Injection;
   /** Native engine-consistent user agent. */
   userAgent: string;
 }
@@ -80,11 +93,7 @@ interface ProtectionSources {
   scripts: PreScriptPolicy;
 }
 /** Original source builders run once for an unchanged session identity. */
-function buildNativeSources(
-  profile: object | null,
-  injection: typeof NATIVE_INJECTION,
-  userAgent: string,
-): PreScriptPolicy {
+function buildNativeSources(profile: object | null, injection: Injection, userAgent: string): PreScriptPolicy {
   return {
     page: buildInjectionScript(profile, injection),
     worker: profile ? buildWorkerScript(profile, { ...injection, userAgent }) : '',
@@ -120,10 +129,15 @@ export class Protection {
     const profile = this.profileForSession(session);
     const builder = this.deps.persona.active ? nativePolicyForPersona : nativePolicyForHost;
     const policy = builder(profile, session.getUserAgent());
-    const input = { profile: this.deps.persona.active ? profile : null, injection: this.injection(session) };
+    const input = { profile: this.deps.persona.active ? profile : null, injection: this.injectionFor(session, policy) };
     const sources = this.sessionSources(session, { ...input, userAgent: policy.userAgent });
     if (isNativeEngine(session)) this.sessions.configure(session as ProtectedSession, policy, sources);
-    else this.configureStock(session, policy.userAgent, policy.languages, sources.page);
+    else this.configureStock(session, policy, sources.page);
+  }
+  /** The session's injection, with the policy's user-agent metadata on stock Electron (see Injection). */
+  private injectionFor(session: Session, policy: NativePolicy): Injection {
+    const injection = this.injection(session);
+    return isNativeEngine(session) ? injection : { ...injection, userAgentMetadata: policy.userAgentMetadata };
   }
   /** Unmanaged, unproxied browsers keep native WebRTC; anything with an egress rule masks it. Stock macOS dismisses roaming passkey requests. */
   private injection(session: Session): typeof NATIVE_INJECTION {
@@ -131,11 +145,15 @@ export class Protection {
     const noRoamingPasskeyDialog = STOCK_LACKS_ROAMING_PASSKEY_DIALOG && !isNativeEngine(session);
     return { ...NATIVE_INJECTION, nativeWebRTC, noRoamingPasskeyDialog };
   }
-  /** Stock Electron: the user agent through its own API, the page source through the tab preload. */
-  private configureStock(session: Session, userAgent: string, languages: readonly string[], page: string): void {
-    session.setUserAgent(userAgent, languages.join(','));
+  /**
+   * Stock Electron: the user agent through its own API, Chrome's client-hint headers (Electron sends none) through
+   * webRequest, and the page source through the tab preload.
+   */
+  private configureStock(session: Session, policy: NativePolicy, page: string): void {
+    session.setUserAgent(policy.userAgent, policy.languages.join(','));
+    new ClientHints(hintHeaders(policy.userAgentMetadata)).install(session);
     // Cross-origin iframe renderers read the app-wide fallback, not the session's; one persona per process.
-    this.deps.electron.app.userAgentFallback = userAgent;
+    this.deps.electron.app.userAgentFallback = policy.userAgent;
     this.stock.set(session, page);
   }
   /** What the tab preload runs in the main world; empty when the engine installs it natively. */

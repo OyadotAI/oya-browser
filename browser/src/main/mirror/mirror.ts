@@ -14,6 +14,7 @@ import { FULL_DISK_ACCESS } from './safari.ts';
 import { askToSwitch } from './switch-prompt.ts';
 import { personaPartition } from '../app/persona.ts';
 import { MIRROR_ANSWER_TIMEOUT_MS, IMPORTS_KEPT, FULL_DISK_ACCESS_PANE, DEFAULT_PROFILE_NAME } from './constants.ts';
+import { reportError } from '../app/sentry.ts';
 
 /** What the mirror uses of the app: settings, the socket, the shell, and Electron. */
 type Deps = Pick<AppServices, 'config' | 'socket' | 'shell' | 'electron' | 'library'>;
@@ -151,7 +152,7 @@ export class Mirror {
     this.running = true;
     this.notify({ started: true });
     const captured = await this.capture(this.ctx, sourceId).catch((e: unknown) => e);
-    if (captured instanceof Error) return this.refused(captured.message);
+    if (captured instanceof Error) return this.captureFailed(captured, sourceId);
     if (!captured) return this.done('none', { empty: true });
     this.send(captured as Capture);
   }
@@ -161,6 +162,12 @@ export class Mirror {
     this.pending = captured;
     this.ctx.socket.send(mirrorMessage(captured));
     this.answerTimer = setTimeout(() => this.failed(NO_ANSWER), MIRROR_ANSWER_TIMEOUT_MS);
+  }
+
+  /** Reading the source browser threw: report the real cause, then tell the person. */
+  private captureFailed(error: Error, sourceId?: string): void {
+    reportError(error, { area: 'import-logins', source: sourceId || 'default' });
+    this.refused(error.message);
   }
 
   /** The capture failed: say why, and when macOS kept the files private, open the setting that allows them. */
@@ -252,6 +259,7 @@ export class Mirror {
     try {
       this.seed(this.ctx.electron, personaId, captured.userDataDir, profileDir);
     } catch (e) {
+      reportError(e, { area: 'import-storage', source: captured.source });
       (captured.warnings ??= []).push(`Site storage could not be copied: ${(e as Error).message}`);
     }
   }

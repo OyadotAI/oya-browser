@@ -60,6 +60,17 @@ describe('tab events', () => {
     assert.deepEqual(sent().at(-1), { percent: 110, announce: true });
   });
 
+  it("a page's HTML full screen reaches the layout on enter and on leave", () => {
+    const calls = [];
+    ctx.layout.setFullScreen = (contents, on) => calls.push([contents, on]);
+    tab.view.webContents.emit('enter-html-full-screen');
+    tab.view.webContents.emit('leave-html-full-screen');
+    assert.deepEqual(calls, [
+      [tab.view.webContents, true],
+      [tab.view.webContents, false],
+    ]);
+  });
+
   it('zoom-changed on a background tab sends nothing', () => {
     mock.timers.reset(); // this test also holds the settle tick
     mock.timers.enable({ apis: ['setTimeout', 'setImmediate'] });

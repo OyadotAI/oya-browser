@@ -51,6 +51,12 @@ const TELEMETRY_SWITCHES = [
   'disable-hang-monitor',
 ];
 
+/**
+ * Switches that would stop Widevine's download and updates (Netflix, Disney+ and other DRM video need it). Kept off
+ * only in an Electron that ships Widevine (castLabs, the desktop app); the Linux engine has none and keeps them.
+ */
+const WIDEVINE_BLOCKERS = new Set(['disable-background-networking', 'disable-component-update']);
+
 /** What a webRequest handler answers: cancel, or let through. */
 interface BlockAnswer {
   /** True to cancel the request. */
@@ -59,11 +65,19 @@ interface BlockAnswer {
 
 /**
  * Add Chromium command-line flags to disable telemetry.
- * Call before app.whenReady().
+ * Call before app.whenReady(). `crashReports` leaves Chromium's crash handler on, and only that: Oya's own error
+ * reporting (main/app/sentry.ts) needs it to write a dump when the app crashes. It still sends nothing to Google.
+ * `widevine` leaves the component updater on, so the Widevine module can install (see WIDEVINE_BLOCKERS).
  */
-export function applyTelemetryFlags(app: Pick<App, 'commandLine'>): void {
+export function applyTelemetryFlags(app: Pick<App, 'commandLine'>, crashReports = false, widevine = false): void {
   app.commandLine.appendSwitch('disable-features', DISABLED_FEATURES.join(','));
-  for (const name of TELEMETRY_SWITCHES) app.commandLine.appendSwitch(name);
+  for (const name of TELEMETRY_SWITCHES) if (keeps(name, crashReports, widevine)) app.commandLine.appendSwitch(name);
+}
+
+/** Whether telemetry switch `name` is applied, given what the app leaves on. */
+function keeps(name: string, crashReports: boolean, widevine: boolean): boolean {
+  if (crashReports && name === 'disable-breakpad') return false;
+  return !(widevine && WIDEVINE_BLOCKERS.has(name));
 }
 
 /** The webRequest answer for one URL: cancel a telemetry host, let everything else through. */

@@ -19,10 +19,11 @@ import {
   declared,
   literalColours,
   ofFive,
+  resolve,
   rules,
   violations,
 } from '../../../../../tooling/colours/index.js';
-import { SHELL_BACKGROUND } from '../../../../src/main/shell/constants.ts';
+import { SHELL_BACKGROUND, STRIP_OVERLAY, TAB_STRIP_HEIGHT } from '../../../../src/main/shell/constants.ts';
 import { DIALOG_WINDOW_OPTIONS } from '../../../../src/main/dialogs/constants.ts';
 import { PICKER } from '../../../../src/main/screen-share/constants.ts';
 
@@ -198,6 +199,23 @@ describe('the five colours', () => {
     assert.deepEqual(SHELL_BACKGROUND, { dark: FIVE['--ink'], light: FIVE['--paper'] });
     assert.equal(DIALOG_WINDOW_OPTIONS.backgroundColor, FIVE['--ink']);
     assert.equal(PICKER.BACKGROUND, FIVE['--ink']);
+  });
+
+  it("paint Windows' caption buttons in the tab strip's colours and height, in every theme", () => {
+    const hex = (rgba: number[]): string =>
+      '#' +
+      rgba
+        .slice(0, 3)
+        .map((c) => Math.round(c).toString(16).padStart(2, '0'))
+        .join('');
+    // Comments out, quotes kept: cssCode() blanks the quoted [data-theme='dark'] selectors the themes are read by.
+    const byTheme = themes(read(TOKENS).replace(/\/\*[\s\S]*?\*\//g, ''));
+    for (const [theme, tokens] of Object.entries(byTheme)) {
+      const overlay = STRIP_OVERLAY[theme as keyof typeof STRIP_OVERLAY];
+      assert.equal(overlay.color, hex(resolve('var(--chrome-strip)', tokens)), `${theme} strip`);
+      assert.equal(overlay.symbolColor, hex(resolve('var(--text)', tokens)), `${theme} symbols`);
+    }
+    assert.equal(byTheme.light.get('--tab-strip-height'), `${TAB_STRIP_HEIGHT}px`);
   });
 
   it('keep lime, amber and red out of text: on paper they cannot be read', () => {

@@ -138,3 +138,10 @@ export const BROWSER_PASSKEY_PROTOCOL_VERSION = 1;
 export const BROWSER_PASSKEY_REQUEST_ID_LIMIT = 128;
 /** Only canonical native transport metadata is accepted; it carries no credential identifiers. */
 export const BROWSER_PASSKEY_TRANSPORTS = ['usb', 'nfc', 'ble', 'internal', 'hybrid'] as const;
+
+/** Shortest unbroken base64url run an error report treats as a possible key: an Oya API key is 32 (as the server's). */
+export const SECRET_MIN_CHARS = 32;
+/** Characters of an error's text a report keeps: enough to tell errors apart, too few to carry a page. */
+export const REPORT_TEXT_MAX_CHARS = 200;
+/** How long a fatal main-process error waits for its report to leave before the handler moves on, in ms. */
+export const REPORT_FLUSH_MS = 2000;

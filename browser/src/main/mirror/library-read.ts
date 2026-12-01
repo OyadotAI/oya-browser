@@ -11,6 +11,7 @@ import { sqliteRows } from './sqlite.ts';
 import { firefoxProfile } from './firefox.ts';
 import { plistJson } from './safari.ts';
 import type { LibraryEntry } from '../library/index.ts';
+import { reportError } from '../app/sentry.ts';
 import {
   IMPORTED_HISTORY_LIMIT,
   MAC_EPOCH_OFFSET_S,
@@ -98,7 +99,8 @@ const query = (file: string, sql: string): Row[] => sqliteRows<Row>(file, sql);
 function tolerant(read: () => LibraryEntry[]): LibraryEntry[] {
   try {
     return read();
-  } catch {
+  } catch (error) {
+    reportError(error, { area: 'import-library' });
     return [];
   }
 }
@@ -113,14 +115,19 @@ function chromiumLibrary(profileDir: string): ImportedLibrary {
   };
 }
 
+/** A part that exists but could not be read: report the real cause, and warn the person in plain words. */
+function unreadable(error: unknown, label: string, warnings: string[]): void {
+  reportError(error, { area: 'import-library', part: label });
+  warnings.push(`${label} could not be read. Check this profile’s file permissions and try again.`);
+}
+
 /** Reads one part without allowing file symlinks to escape the selected profile. */
 function libraryPart(file: string, label: string, read: () => LibraryEntry[], warnings: string[]): LibraryEntry[] {
   try {
     requireSourceFile(file);
     return read();
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
-    warnings.push(`${label} could not be read. Check this profile’s file permissions and try again.`);
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') unreadable(error, label, warnings);
     return [];
   }
 }

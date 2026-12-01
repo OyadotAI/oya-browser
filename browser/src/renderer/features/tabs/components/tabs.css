@@ -30,6 +30,13 @@ body.mode-browsing .tab-bar {
 :root[data-platform='darwin'] .tab-bar {
   padding-left: 80px;
 }
+/*
+ * Room for Windows' caption buttons, drawn over the strip's right end (titleBarOverlay in main/shell/window.ts).
+ * The titlebar-area variables say where they start; 138px is their width at 100% if a build lacks the variables.
+ */
+:root[data-platform='win32'] .tab-bar {
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)));
+}
 .tab-list {
   position: relative;
   display: flex;

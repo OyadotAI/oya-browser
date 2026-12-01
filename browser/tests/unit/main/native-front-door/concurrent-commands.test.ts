@@ -219,7 +219,8 @@ for (const kind of ['relay', 'socket']) {
   test(`${kind}: strict-native mode retains serial execution`, { timeout: 5000 }, async (t) => {
     const f = await fixture(t, kind, true);
     const first = f.c.request('Runtime.evaluate', { expression: 'wait' });
-    await flush();
+    // A socket round trip can take more than one tick: wait until the first command is running.
+    while (!f.calls.length) await flush();
     const second = f.c.request('Runtime.evaluate', { expression: 'ready' });
     await flush();
     assert.deepEqual(f.calls, ['runtime:evaluate']);

@@ -95,6 +95,8 @@ export const UNASKED: readonly string[] = [
   'clipboard-sanitized-write',
   'background-sync',
   'sensors',
+  // Protected video (Netflix): Chrome plays it without asking, and refusing it fails the player outright.
+  'mediaKeySystem',
 ];
 
 /**

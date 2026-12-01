@@ -16,7 +16,15 @@ import type {
 import type { AppServices } from '../app/services.ts';
 import { redact } from '../../workflow/index.ts';
 import { JSON_INDENT } from '../app/constants.ts';
-import { WINDOW_SIZE, TRAFFIC_LIGHTS, SHELL_BACKGROUND, PANEL_WIDTH, DEV_LOG_MAX_CHARS } from './constants.ts';
+import {
+  WINDOW_SIZE,
+  TRAFFIC_LIGHTS,
+  SHELL_BACKGROUND,
+  STRIP_OVERLAY,
+  TAB_STRIP_HEIGHT,
+  PANEL_WIDTH,
+  DEV_LOG_MAX_CHARS,
+} from './constants.ts';
 import { holdStill, inContainer, stillWhileAway } from './hold-still.ts';
 import type { SavedWindow } from './window-bounds.ts';
 import { sendZoom } from './page-zoom.ts';
@@ -46,9 +54,26 @@ function shellWebPreferences(appDir: string): WebPreferences {
   };
 }
 
-/** macOS gets an inset title bar with the traffic lights drawn over the toolbar. */
-function titleBar(mac: boolean): BrowserWindowConstructorOptions {
-  return { titleBarStyle: mac ? 'hiddenInset' : 'default', trafficLightPosition: mac ? TRAFFIC_LIGHTS : undefined };
+/** The strip's colours the caption buttons take, by theme. */
+type Overlay = (typeof STRIP_OVERLAY)[keyof typeof STRIP_OVERLAY];
+
+/**
+ * Each platform's title bar, as Chrome draws it there: macOS gets an inset title bar with the traffic lights on the
+ * tabs; Windows hides its title bar and menu bar and draws its caption buttons over the right of the tab strip.
+ * Anything else keeps the system's own frame.
+ */
+const TITLE_BARS: Record<string, (overlay: Overlay) => BrowserWindowConstructorOptions> = {
+  darwin: () => ({ titleBarStyle: 'hiddenInset', trafficLightPosition: TRAFFIC_LIGHTS }),
+  win32: (overlay) => ({
+    titleBarStyle: 'hidden',
+    titleBarOverlay: { ...overlay, height: TAB_STRIP_HEIGHT },
+    autoHideMenuBar: true,
+  }),
+};
+
+/** This platform's title bar options. */
+function titleBar(platform: string, overlay: Overlay): BrowserWindowConstructorOptions {
+  return Object.hasOwn(TITLE_BARS, platform) ? TITLE_BARS[platform](overlay) : { titleBarStyle: 'default' };
 }
 
 /** A shell whose window is open. */
@@ -112,6 +137,22 @@ export class ShellWindow {
   /** Shell appearance is independent of the websites' preferred color scheme. */
   background(): string {
     return this.dark() ? SHELL_BACKGROUND.dark : SHELL_BACKGROUND.light;
+  }
+
+  /** The caption buttons' colours: the tab strip's, which is lighter graphite in an incognito window. */
+  overlay(): Overlay {
+    if (this.deps.tabs.privateSession) return STRIP_OVERLAY.incognito;
+    return this.dark() ? STRIP_OVERLAY.dark : STRIP_OVERLAY.light;
+  }
+
+  /**
+   * Repaints the window in the current theme: its background and, on Windows, its caption buttons. Both the system
+   * theme and the person's own choice come through here, so the buttons never keep the old theme's colours.
+   */
+  repaint(): void {
+    if (!this.alive()) return;
+    this.window.setBackgroundColor(this.background());
+    if (process.platform === 'win32') this.window.setTitleBarOverlay(this.overlay());
   }
 
   /** Loads the shell page in its theme, then readies the control shield. */
@@ -194,6 +235,9 @@ export class ShellWindow {
   private fitContainer(win: BrowserWindow): void {
     if (inContainer()) win.maximize();
     win.on('resize', () => this.deps.layout.layoutActiveTab());
+    // A full-screen page covers the window only while the window is full screen (layout.ts).
+    win.on('enter-full-screen', () => this.deps.layout.layoutActiveTab());
+    win.on('leave-full-screen', () => this.deps.layout.windowLeftFullScreen());
   }
 
   /** The window's construction options. */
@@ -202,7 +246,7 @@ export class ShellWindow {
     return {
       ...WINDOW_SIZE,
       icon: path.join(this.deps.appDir, 'build', mac ? 'icon.icns' : 'icon_1024.png'),
-      ...titleBar(mac),
+      ...titleBar(process.platform, this.overlay()),
       backgroundColor: this.background(),
       webPreferences: shellWebPreferences(this.deps.appDir),
     };
@@ -233,8 +277,7 @@ export class ShellWindow {
   private followTheme(): void {
     const { nativeTheme } = this.deps.electron;
     const update = (): void => {
-      if (!this.alive()) return;
-      this.window.setBackgroundColor(this.background());
+      this.repaint();
       this.send('shell-appearance', nativeTheme.shouldUseDarkColors);
     };
     nativeTheme.on('updated', update);

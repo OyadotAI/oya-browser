@@ -37,7 +37,7 @@ describe('installPermissions', () => {
   it('allows what Chrome allows without asking', () => {
     const ses = fakeSession();
     installPermissions(ses);
-    for (const permission of ['fullscreen', 'pointerLock', 'clipboard-sanitized-write', 'sensors']) {
+    for (const permission of ['fullscreen', 'pointerLock', 'clipboard-sanitized-write', 'sensors', 'mediaKeySystem']) {
       let granted = null;
       ses.request(null, permission, (answer: boolean) => (granted = answer));
       assert.equal(granted, true);

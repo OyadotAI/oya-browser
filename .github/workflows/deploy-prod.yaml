@@ -56,6 +56,8 @@ jobs:
       AZURE_SIGNING_PROFILE_NAME: ${{ vars.AZURE_SIGNING_PROFILE_NAME }}
       WINDOWS_PUBLISHER_NAME: ${{ vars.WINDOWS_PUBLISHER_NAME }}
       WINDOWS_SIGNER_SUBJECT: ${{ vars.WINDOWS_SIGNER_SUBJECT }}
+      # Baked into the app as its error-reporting DSN; a desktop project of its own when there is one.
+      SENTRY_DSN: ${{ secrets.SENTRY_DESKTOP_DSN || secrets.SENTRY_DSN }}
     steps:
     - uses: actions/checkout@v7
       with:
@@ -70,6 +72,27 @@ jobs:
 
     - name: Install browser dependencies
       run: cd browser && npm ci
+
+    # Widevine VMP signing (castLabs EVS), so Netflix and other DRM video play in the release. Without the account
+    # the build ships unsigned with a warning: Widevine loads, but those services refuse it. The signing itself runs
+    # inside electron-builder (browser/build/widevine-vmp.cjs), which fails the build once this sign-in succeeded.
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+
+    - name: Sign in to castLabs EVS
+      shell: bash
+      env:
+        EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+        EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
+      run: |
+        if [ -z "$EVS_ACCOUNT_NAME" ] || [ -z "$EVS_PASSWD" ]; then
+          echo "::warning title=No Widevine VMP signing::EVS_ACCOUNT_NAME and EVS_PASSWD are not set. Netflix will refuse this build."
+          exit 0
+        fi
+        python -m pip install --upgrade castlabs-evs
+        python -m castlabs_evs.account reauth -A "$EVS_ACCOUNT_NAME" -P "$EVS_PASSWD"
+        echo "OYA_VMP_REQUIRED=1" >> "$GITHUB_ENV"
 
     - name: Test Windows signature refusal paths
       shell: pwsh
@@ -193,6 +216,27 @@ jobs:
     - name: Install browser dependencies
       run: cd browser && npm ci
 
+    # Widevine VMP signing (castLabs EVS), so Netflix and other DRM video play in the release. Without the account
+    # the build ships unsigned with a warning: Widevine loads, but those services refuse it. The signing itself runs
+    # inside electron-builder (browser/build/widevine-vmp.cjs), which fails the build once this sign-in succeeded.
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
+
+    - name: Sign in to castLabs EVS
+      shell: bash
+      env:
+        EVS_ACCOUNT_NAME: ${{ secrets.EVS_ACCOUNT_NAME }}
+        EVS_PASSWD: ${{ secrets.EVS_PASSWD }}
+      run: |
+        if [ -z "$EVS_ACCOUNT_NAME" ] || [ -z "$EVS_PASSWD" ]; then
+          echo "::warning title=No Widevine VMP signing::EVS_ACCOUNT_NAME and EVS_PASSWD are not set. Netflix will refuse this build."
+          exit 0
+        fi
+        python -m pip install --upgrade castlabs-evs
+        python -m castlabs_evs.account reauth -A "$EVS_ACCOUNT_NAME" -P "$EVS_PASSWD"
+        echo "OYA_VMP_REQUIRED=1" >> "$GITHUB_ENV"
+
     # Our own keychain rather than electron-builder's: its throwaway keychain could
     # not be unlocked on the hosted runner ("SecKeychainUnlock: The user name or
     # passphrase you entered is not correct"), which failed the first CI build.
@@ -238,6 +282,8 @@ jobs:
         APPLE_ID: ${{ secrets.APPLE_ID }}
         APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        # Baked into the app as its error-reporting DSN; a desktop project of its own when there is one.
+        SENTRY_DSN: ${{ secrets.SENTRY_DESKTOP_DSN || secrets.SENTRY_DSN }}
 
     - name: Upload to GitHub release
       shell: bash

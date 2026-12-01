@@ -48,6 +48,17 @@ export const TRAFFIC_LIGHTS = { x: 12, y: 16 } as const;
  * colours (--ink and --paper in core/tokens.css, which a test holds these to), so nothing flashes.
  */
 export const SHELL_BACKGROUND = { dark: '#1a1a1a', light: '#f7f5f0' } as const;
+/** The tab strip's height (--tab-strip-height in core/tokens.css): Windows draws its caption buttons this tall over it. */
+export const TAB_STRIP_HEIGHT = 40;
+/**
+ * Windows' caption buttons sit on the tab strip, so they take its colours (--chrome-strip in core/tokens.css, which a
+ * test holds these to) with the text colour as their symbols. Hex, because Electron does not read color-mix().
+ */
+export const STRIP_OVERLAY = {
+  light: { color: '#e1dfdb', symbolColor: '#1a1a1a' },
+  dark: { color: '#1a1a1a', symbolColor: '#f7f5f0' },
+  incognito: { color: '#30302f', symbolColor: '#f7f5f0' },
+} as const;
 /** A see-through view: the control shield only catches input. */
 export const TRANSPARENT = '#00000000';
 

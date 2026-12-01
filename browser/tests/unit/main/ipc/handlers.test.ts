@@ -338,6 +338,11 @@ describe('IPC handlers', () => {
     assert.deepEqual(ctx.config.values.ui, { theme: 'dark' });
   });
 
+  it('repaints the window in the theme the person chose, so its caption buttons follow it', () => {
+    call('save-ui-preferences', { theme: 'dark' });
+    assert.equal(ctx.shell.repaints, 1);
+  });
+
   it('saves the default page format chosen in settings, TOON until one is', () => {
     assert.equal(call('get-ui-preferences').pageFormat, 'toon');
     assert.deepEqual(call('get-ui-preferences').pageFormats, ['markdown', 'toon', 'jsonl']);

@@ -17,6 +17,8 @@ import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { applyTelemetryFlags } from '../anonymity/telemetry.ts';
+import * as SentryMain from '@sentry/electron/main';
+import { startSentry } from './app/sentry.ts';
 import { STOCK_PERSONA } from '../shared/stock-persona.ts';
 import { applyDNSLeakPrevention } from '../anonymity/proxy.ts';
 import { AppNativeBackend, startAppNativeCdp } from './app/native-cdp.ts';
@@ -26,6 +28,8 @@ import { Passkeys, configurePasskeys } from './app/passkeys.ts';
 import { startLocalMcp } from './local-mcp/index.ts';
 /** Signing-bound WebAuthn group embedded by the build, empty for unsigned development. */
 declare const __OYA_WEBAUTHN_GROUP__: string;
+/** The Sentry DSN this build reports to (SENTRY_DSN at build time); empty in a build without one. */
+declare const __OYA_SENTRY_DSN__: string;
 import { MediaPermissions } from './app/media-permissions.ts';
 import { NotificationPermissions } from './app/notification-permissions.ts';
 import { CallGuard } from './app/call-guard.ts';
@@ -122,9 +126,23 @@ process.on('unhandledRejection', (reason) => {
   console.error('[oya] Unhandled rejection:', (reason as Error | undefined)?.message || reason);
 });
 
+// Error reporting first, so a failure anywhere after this reaches us (off without a DSN, and when governed).
+const reportsErrors = startSentry(SentryMain, {
+  dsn: __OYA_SENTRY_DSN__,
+  env: process.env,
+  release: app.getVersion(),
+  shellSession: () => electron.session.defaultSession,
+});
+
+/**
+ * Widevine (DRM video: Netflix, Disney+) ships only in the castLabs Electron the desktop app is built on; the Linux
+ * engine has no `components`. Read at runtime so one build serves both.
+ */
+const widevine: Electron.Components | undefined = electron.components;
+
 // Apply telemetry + DNS leak prevention flags before app is ready
 if (!NATIVE_SIGNIN_TEST) {
-  applyTelemetryFlags(app);
+  applyTelemetryFlags(app, reportsErrors, Boolean(widevine));
   applyDNSLeakPrevention(app);
 }
 
@@ -133,10 +151,9 @@ for (const name of KEEP_RENDERING_SWITCHES) app.commandLine.appendSwitch(name);
 
 // Set dock icon on macOS (needed for dev mode, built app uses icon from package.json)
 //
-// icon_1024, not icon.png: the latter is the 6250x6250 master electron-builder
-// resizes at build time. Handing it to nativeImage decodes 156MB per
-// representation, and macOS makes several, it was 596MB of CG image data in
-// the main process, most of this app's memory, for a dock icon.
+// icon_1024, a fixed size: the icon.png that was here was once a 6250x6250 master,
+// and handing that to nativeImage decoded 156MB per representation (596MB of CG
+// image data in the main process, for a dock icon). Never point this at a master.
 /** The app's folder: the package root in development, the asar when packaged. Main runs bundled from out/main/. */
 const APP_DIR = app.getAppPath();
 if (process.platform === 'darwin') {
@@ -358,6 +375,8 @@ if (NATIVE_SIGNIN_TEST) {
   registerIpc(ctx);
 
   app.whenReady().then(async () => {
+    // Installs the Widevine module on first launch, in the background: boot never waits on Google's servers.
+    widevine?.whenReady().catch((error: unknown) => console.error('[oya] Widevine install failed:', error));
     configurePasskeys(app, __OYA_WEBAUTHN_GROUP__);
     // Shutdown and logout arrive here before the quit, so no call dialog ever holds them up.
     electron.powerMonitor.on('shutdown', () => ctx.callGuard.shutdown());

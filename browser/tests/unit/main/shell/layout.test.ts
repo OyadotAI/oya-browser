@@ -57,6 +57,32 @@ describe('PanelLayout', () => {
     assert.ok(snapshot.progress > 0);
   });
 
+  it('a page in HTML full screen covers the whole window, and returns below the toolbar when it leaves', () => {
+    ctx.shell.window.fullScreen = true;
+    ctx.layout.setFullScreen(view.webContents, true);
+    assert.deepEqual(view.bounds, { x: 0, y: 0, width: 1280, height: 800 });
+    ctx.layout.setFullScreen(view.webContents, false);
+    assert.deepEqual(view.bounds, shellLayout(1280, 800, 0, 360, CHROME_HEIGHT + BOOKMARKS_BAR_HEIGHT).page);
+  });
+
+  it('gives the toolbar back when the window leaves full screen while the page is still in it', () => {
+    ctx.shell.window.fullScreen = true;
+    ctx.layout.setFullScreen(view.webContents, true);
+    ctx.shell.window.fullScreen = false;
+    ctx.layout.layoutActiveTab();
+    assert.deepEqual(view.bounds, shellLayout(1280, 800, 0, 360, CHROME_HEIGHT + BOOKMARKS_BAR_HEIGHT).page);
+  });
+
+  it('forgets a full-screen page once the window leaves full screen, so it never hides the toolbar again', () => {
+    ctx.shell.window.fullScreen = true;
+    ctx.layout.setFullScreen(view.webContents, true);
+    ctx.shell.window.fullScreen = false;
+    ctx.layout.windowLeftFullScreen();
+    ctx.shell.window.fullScreen = true;
+    ctx.layout.layoutActiveTab();
+    assert.deepEqual(view.bounds, shellLayout(1280, 800, 0, 360, CHROME_HEIGHT + BOOKMARKS_BAR_HEIGHT).page);
+  });
+
   it('leaves the page alone outside browsing mode', () => {
     ctx.shell.browsingMode = false;
     ctx.layout.layoutActiveTab();

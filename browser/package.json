@@ -73,6 +73,7 @@
   },
   "dependencies": {
     "@playwright/test": "^1.65.1",
+    "@sentry/electron": "8.5.0",
     "electron-updater": "^6.8.11",
     "mime-types": "^3.0.2",
     "ws": "^8.23.0"
@@ -84,7 +85,7 @@
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.3.0",
-    "electron": "^44.11.3",
+    "electron": "https://github.com/castlabs/electron-releases/archive/refs/tags/v44.10.1+wvcus.tar.gz",
     "electron-builder": "^26.18.0",
     "electron-vite": "^6.0.0",
     "eslint": "^10.15.0",
@@ -105,6 +106,11 @@
       "out/native/*.node"
     ],
     "beforePack": "build/webauthn.cjs",
+    "afterPack": "build/widevine-vmp.cjs",
+    "afterSign": "build/widevine-vmp-win.cjs",
+    "electronDownload": {
+      "mirror": "https://github.com/castlabs/electron-releases/releases/download/"
+    },
     "productName": "Oya Browser",
     "artifactName": "Oya.Browser-${version}-${arch}.${ext}",
     "directories": {
@@ -164,7 +170,7 @@
         ],
         "rfc3161TimeStampServer": "http://timestamp.digicert.com"
       },
-      "icon": "build/icon.png",
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "nsis",

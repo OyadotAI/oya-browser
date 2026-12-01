@@ -6,6 +6,13 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+- Netflix, Disney+ and other protected video play in the desktop app. It now ships with Widevine, and release builds are signed for it. Netflix streams up to 720p outside Chrome, Edge and Safari.
+- A video's full-screen button fills the whole window on desktop, without the tab strip and toolbar.
+- The desktop app identifies itself as Google Chrome again, as before October, so sites that check the browser brand (Webex joins, for one) no longer send it to their desktop app.
+- On Windows, the tabs sit in the title bar with the window buttons drawn on the tab strip, as in Chrome, in light, dark and incognito colours.
+- New app icon.
+- Desktop errors and crashes reach Oya's error reporting, with keys, emails and URLs removed first. Builds without a reporting key, and governed browsers, send nothing. A library import that fails now says which part could not be read.
+
 ## [1.0.302](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.302) · 2026-11-29
 
 - Choose who a linked WhatsApp number can reply to. New links start on Nobody. Administrators can allow all direct contacts or save a list of international phone numbers.

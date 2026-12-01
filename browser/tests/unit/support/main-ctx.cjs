@@ -238,6 +238,11 @@ class FakeWindow extends EventEmitter {
     this.background = colour;
   }
 
+  /** As Electron's (Windows): the caption buttons' colours. */
+  setTitleBarOverlay(overlay) {
+    this.overlay = overlay;
+  }
+
   /** As Electron's. */
   show() {
     this.shown = true;
@@ -435,6 +440,11 @@ function fakeShell() {
       this.logs.push(entry);
     },
     background: () => '#fff',
+    /** How many times the window was repainted in the current theme. */
+    repaints: 0,
+    repaint() {
+      this.repaints += 1;
+    },
   };
 }
 
@@ -487,7 +497,16 @@ function mainCtx(real = {}) {
         this.ended = (this.ended || 0) + 1;
       },
     },
-    layout: { open: false, layoutActiveTab() {}, reveal() {}, closeAll() {}, flush() {}, inherit() {}, openFor() {} },
+    layout: {
+      open: false,
+      layoutActiveTab() {},
+      windowLeftFullScreen() {},
+      reveal() {},
+      closeAll() {},
+      flush() {},
+      inherit() {},
+      openFor() {},
+    },
     overlays: { names: new Set() },
     findBar: { open() {}, search() {}, step() {}, close() {}, dismiss() {}, follow() {}, sync() {}, height: () => 0 },
     protection: {

@@ -9,7 +9,24 @@ import { ShellWindow } from '../../../../src/main/shell/window.ts';
 import { installApplicationMenu } from '../../../../src/main/shell/menu.ts';
 import { WindowBounds } from '../../../../src/main/shell/window-bounds.ts';
 import { mainCtx, memoryFile } from '../../support/main-ctx.cjs';
-import { SHELL_BACKGROUND, WINDOW_SIZE } from '../../../../src/main/shell/constants.ts';
+import {
+  SHELL_BACKGROUND,
+  STRIP_OVERLAY,
+  TAB_STRIP_HEIGHT,
+  TRAFFIC_LIGHTS,
+  WINDOW_SIZE,
+} from '../../../../src/main/shell/constants.ts';
+
+/** Runs `body` as if on `platform`, then puts the real one back. */
+function onPlatform(platform: string, body: () => void): void {
+  const real = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  Object.defineProperty(process, 'platform', { value: platform });
+  try {
+    body();
+  } finally {
+    Object.defineProperty(process, 'platform', real);
+  }
+}
 
 describe('ShellWindow', () => {
   let ctx: any;
@@ -70,6 +87,17 @@ describe('ShellWindow', () => {
     assert.equal(ctx.shell.window.maximized, true);
   });
 
+  it('lays the page out again when the window enters or leaves full screen', () => {
+    ctx.shell.create();
+    let layouts = 0;
+    let left = 0;
+    ctx.layout.layoutActiveTab = () => layouts++;
+    ctx.layout.windowLeftFullScreen = () => left++;
+    ctx.shell.window.emit('enter-full-screen');
+    ctx.shell.window.emit('leave-full-screen');
+    assert.deepEqual([layouts, left], [1, 1]);
+  });
+
   it('a secondary window ignores saved bounds and never saves them', () => {
     const file = memoryFile({ x: 40, y: 30, width: 900, height: 600, maximized: true });
     ctx.windowBounds = new WindowBounds(ctx, file);
@@ -125,6 +153,49 @@ describe('ShellWindow', () => {
     ctx.electron.nativeTheme.emit('updated');
     assert.equal(ctx.shell.window.background, SHELL_BACKGROUND.dark);
     assert.deepEqual(ctx.shell.window.webContents.sentOn('shell-appearance'), [true]);
+  });
+
+  it('on Windows the tabs take the title bar: no system title bar or menu bar, caption buttons on the strip', () => {
+    onPlatform('win32', () => ctx.shell.create());
+    const { titleBarStyle, titleBarOverlay, autoHideMenuBar } = ctx.shell.window.options;
+    assert.equal(titleBarStyle, 'hidden');
+    assert.deepEqual(titleBarOverlay, { ...STRIP_OVERLAY.light, height: TAB_STRIP_HEIGHT });
+    assert.equal(autoHideMenuBar, true);
+  });
+
+  it('on macOS the title bar stays inset with the traffic lights on the tabs', () => {
+    onPlatform('darwin', () => ctx.shell.create());
+    const { titleBarStyle, trafficLightPosition, titleBarOverlay } = ctx.shell.window.options;
+    assert.deepEqual(
+      [titleBarStyle, trafficLightPosition, titleBarOverlay],
+      ['hiddenInset', TRAFFIC_LIGHTS, undefined],
+    );
+  });
+
+  it('elsewhere the window keeps the system frame', () => {
+    onPlatform('linux', () => ctx.shell.create());
+    assert.equal(ctx.shell.window.options.titleBarStyle, 'default');
+    assert.equal(ctx.shell.window.options.titleBarOverlay, undefined);
+  });
+
+  it("Windows' caption buttons repaint in the strip's colours: light, dark, and graphite when incognito", () => {
+    onPlatform('win32', () => {
+      ctx.shell.create();
+      ctx.config.values.ui = { theme: 'dark' };
+      ctx.shell.repaint();
+      assert.deepEqual(ctx.shell.window.overlay, STRIP_OVERLAY.dark);
+      ctx.tabs.privateSession = {};
+      ctx.shell.repaint();
+      assert.deepEqual(ctx.shell.window.overlay, STRIP_OVERLAY.incognito);
+    });
+  });
+
+  it('a repaint off Windows touches no caption buttons, which only Windows has', () => {
+    onPlatform('darwin', () => {
+      ctx.shell.create();
+      ctx.shell.repaint();
+    });
+    assert.equal(ctx.shell.window.overlay, undefined);
   });
 });
 

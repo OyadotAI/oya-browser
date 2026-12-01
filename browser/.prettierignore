@@ -5,6 +5,7 @@ coverage
 out
 # Local tool settings.
 .claude
+.impeccable
 # Page-side scripts keep their exact text (see eslint.config.mjs).
 scripts/analyzer.js
 anonymity/stealth.js

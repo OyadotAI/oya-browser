@@ -20,6 +20,40 @@ function decide(ses: any, url: string) {
 }
 
 describe('applyTelemetryFlags', () => {
+  it('leaves only the crash handler on when Oya reports its own crashes', () => {
+    const names = (crashReports: boolean) => {
+      const switches: string[] = [];
+      applyTelemetryFlags(
+        { commandLine: { appendSwitch: (name: string) => switches.push(name) } } as any,
+        crashReports,
+      );
+      return switches;
+    };
+    assert.ok(names(false).includes('disable-breakpad'));
+    assert.deepEqual(
+      names(true),
+      names(false).filter((name) => name !== 'disable-breakpad'),
+    );
+  });
+
+  it('leaves the component updater on only where Widevine ships, so its module can install', () => {
+    const names = (widevine: boolean) => {
+      const switches: string[] = [];
+      applyTelemetryFlags(
+        { commandLine: { appendSwitch: (name: string) => switches.push(name) } } as any,
+        false,
+        widevine,
+      );
+      return switches;
+    };
+    const blockers = ['disable-background-networking', 'disable-component-update'];
+    for (const name of blockers) assert.ok(names(false).includes(name), `${name} stays on without Widevine`);
+    assert.deepEqual(
+      names(true),
+      names(false).filter((name) => !blockers.includes(name)),
+    );
+  });
+
   it('disables the phone-home features and background traffic', () => {
     const switches: any[] = [];
     applyTelemetryFlags({ commandLine: { appendSwitch: (...args: unknown[]) => switches.push(args) } } as any);

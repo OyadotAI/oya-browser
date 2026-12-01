@@ -8,7 +8,7 @@ import vm from 'node:vm';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { buildMaskPreamble, buildPasskeyBody } = require('../../../anonymity/stealth.js');
+const { buildMaskPreamble, buildPasskeyBody, buildUserAgentDataBody } = require('../../../anonymity/stealth.js');
 
 /** Longer than the slowest simulated dismissal. */
 const DISMISS_WAIT_MS = 3000;
@@ -100,5 +100,88 @@ describe('passkey body', () => {
     const { credentials, reached } = page({ roamingOnly: true });
     credentials.get({ publicKey: { allowCredentials: [{ transports: ['usb'] }] }, mediation: 'conditional' });
     assert.equal(reached.length, 1);
+  });
+});
+
+/** Chrome 152's metadata on a Mac, as the native policy builds it. */
+const CHROME_META = {
+  brands: [
+    { brand: 'Not?A_Brand', version: '24' },
+    { brand: 'Chromium', version: '152' },
+    { brand: 'Google Chrome', version: '152' },
+  ],
+  fullVersionList: [
+    { brand: 'Not?A_Brand', version: '24.0.0.0' },
+    { brand: 'Chromium', version: '152.0.7000.1' },
+    { brand: 'Google Chrome', version: '152.0.7000.1' },
+  ],
+  fullVersion: '152.0.7000.1',
+  platform: 'macOS',
+  platformVersion: '15.0.0',
+  architecture: 'arm',
+  model: '',
+  mobile: false,
+  bitness: '64',
+  wow64: false,
+  formFactors: ['Desktop'],
+};
+
+/** A page whose navigator.userAgentData says what stock Electron says: Chromium only. */
+function uaPage() {
+  /** Stands in for the browser's own NavigatorUAData; the page script patches its prototype. */
+  class NavigatorUAData {
+    /** Electron's low-entropy brands. */
+    get brands() {
+      return [{ brand: 'Chromium', version: '152' }];
+    }
+    /** Electron's detailed values, for the hints asked. */
+    getHighEntropyValues(hints) {
+      const values = { brands: this.brands, mobile: false, platform: 'macOS' };
+      for (const hint of hints) values[hint] = hint === 'fullVersionList' ? this.brands : 'electron';
+      return Promise.resolve(values);
+    }
+    /** Electron's serialised form. */
+    toJSON() {
+      return { brands: this.brands, mobile: false, platform: 'macOS' };
+    }
+  }
+  const window = { NavigatorUAData };
+  window.window = window;
+  vm.createContext(window);
+  vm.runInContext(`(function(){'use strict';${buildMaskPreamble()}${buildUserAgentDataBody(CHROME_META)}})();`, window);
+  return { data: new NavigatorUAData(), NavigatorUAData, window };
+}
+
+/** Brand names, in order. */
+const names = (list) => Array.from(list, (b) => b.brand);
+
+describe('userAgentData body', () => {
+  it("says Chrome's brands, Google Chrome included, in its order", () => {
+    assert.deepEqual(names(uaPage().data.brands), ['Not?A_Brand', 'Chromium', 'Google Chrome']);
+  });
+
+  it('answers detailed hints with the metadata, keeping only the keys the page asked for', async () => {
+    const values = await uaPage().data.getHighEntropyValues(['fullVersionList', 'architecture', 'uaFullVersion']);
+    assert.deepEqual(names(values.fullVersionList), ['Not?A_Brand', 'Chromium', 'Google Chrome']);
+    assert.equal(values.architecture, 'arm');
+    assert.equal(values.uaFullVersion, '152.0.7000.1');
+    assert.equal('bitness' in values, false);
+  });
+
+  it('serialises the same brands it reports', () => {
+    assert.deepEqual(names(uaPage().data.toJSON().brands), ['Not?A_Brand', 'Chromium', 'Google Chrome']);
+  });
+
+  it('throws Illegal invocation when the getter is read off an instance, as the native one does', () => {
+    const { NavigatorUAData } = uaPage();
+    const get = Object.getOwnPropertyDescriptor(NavigatorUAData.prototype, 'brands').get;
+    assert.throws(() => get.call({}), /Illegal invocation/);
+  });
+
+  it("reads as native code to the page's own toString", () => {
+    const { window } = uaPage();
+    const read = (expr) => vm.runInContext(`Function.prototype.toString.call(${expr})`, window);
+    assert.match(read('NavigatorUAData.prototype.getHighEntropyValues'), /\[native code\]/);
+    assert.match(read("Object.getOwnPropertyDescriptor(NavigatorUAData.prototype, 'brands').get"), /\[native code\]/);
   });
 });

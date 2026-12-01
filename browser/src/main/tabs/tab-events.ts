@@ -57,6 +57,7 @@ export class TabEvents {
     const tabReady = this.protector.protect(tab);
     this.wirePage(tab, tabReady);
     this.wireZoom(tab);
+    this.wireFullScreen(tab);
     this.windows.wire(tab);
     return tabReady;
   }
@@ -170,6 +171,13 @@ export class TabEvents {
     tab.view.webContents.on('zoom-changed', () =>
       setImmediate(() => tab.id === this.deps.tabs.activeTabId && sendZoom(this.deps, true)),
     );
+  }
+
+  /** A video's full-screen button fills the window with the page. Read `layout` on each event: a tear-off moves the tab. */
+  private wireFullScreen(tab: Tab): void {
+    const contents = tab.view.webContents;
+    contents.on('enter-html-full-screen', () => this.deps.layout.setFullScreen(contents, true));
+    contents.on('leave-html-full-screen', () => this.deps.layout.setFullScreen(contents, false));
   }
 
   /** Native navigation drives outcome checks; each active recorder owns its native frame subscriptions. Not for incognito. */

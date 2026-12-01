@@ -156,10 +156,21 @@ function metadataFor(key: string, profile: PersonaProfile | null | undefined, fu
 }
 
 /** A brand list as a structured header. */
-const brandHeader = (list: Brand[]): string => list.map((b) => `"${b.brand}";v="${b.version}"`).join(', ');
+const brandHeader = (list: readonly Brand[]): string => list.map((b) => `"${b.brand}";v="${b.version}"`).join(', ');
 
-/** The client-hint request headers, by lowercase name, saying what the metadata says. */
-function hintHeaders(meta: UserAgentMetadata): Record<string, string> {
+/** What the hint headers read: the identity's metadata, or the native policy's (whose lists are read-only). */
+export type HintMetadata = Readonly<Omit<UserAgentMetadata, 'brands' | 'fullVersionList'>> & {
+  /** Ordered low-entropy brands. */
+  readonly brands: readonly Brand[];
+  /** The same brands with full versions. */
+  readonly fullVersionList: readonly Brand[];
+};
+
+/**
+ * The client-hint request headers, by lowercase name, saying what the metadata says. Exported for stock Electron,
+ * which sends none of its own: the desktop builds them from the native policy so they match its user agent.
+ */
+export function hintHeaders(meta: HintMetadata): Record<string, string> {
   const quoted = Object.entries(QUOTED_HINTS).map(([header, field]) => [header, `"${meta[field]}"`]);
   const lists = {
     'sec-ch-ua': brandHeader(meta.brands),
