@@ -10,6 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { slimFirefox, firefoxProfile, readFirefoxCookies } from '../../../../src/main/mirror/firefox.ts';
+import { FULL_DISK_ACCESS } from '../../../../src/main/mirror/constants.ts';
+import { asPlatform } from '../../support/platform.ts';
 
 describe('slimFirefox', () => {
   it('converts millisecond expiry to seconds and maps sameSite and flags', () => {
@@ -81,6 +83,24 @@ describe('firefoxProfile', () => {
 });
 
 describe('readFirefoxCookies', () => {
+  it('explains a macOS privacy refusal as Full Disk Access and removes its scratch copy', (t) => {
+    asPlatform(t, 'darwin');
+    const original = fs.mkdtempSync;
+    const created: string[] = [];
+    t.mock.method(fs, 'mkdtempSync', (prefix: string) => {
+      const dir = original(prefix);
+      created.push(dir);
+      return dir;
+    });
+    t.mock.method(fs, 'existsSync', () => true);
+    t.mock.method(fs, 'cpSync', () => {
+      throw Object.assign(new Error('EPERM: operation not permitted, copyfile'), { code: 'EPERM' });
+    });
+    assert.throws(() => readFirefoxCookies('/profile'), { message: FULL_DISK_ACCESS });
+    t.mock.restoreAll();
+    assert.equal(fs.existsSync(created[0]), false);
+  });
+
   const SCHEMA =
     "CREATE TABLE moz_cookies (originAttributes TEXT NOT NULL DEFAULT '', name TEXT, value TEXT, host TEXT, path TEXT, expiry INTEGER, isSecure INTEGER, isHttpOnly INTEGER, sameSite INTEGER);";
   /** One cookie row, first-party unless `origin` names its partition or container. */

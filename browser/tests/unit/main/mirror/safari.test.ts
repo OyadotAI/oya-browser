@@ -5,7 +5,7 @@
  */
 import { it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBinaryCookies, privately, FULL_DISK_ACCESS } from '../../../../src/main/mirror/safari.ts';
+import { parseBinaryCookies } from '../../../../src/main/mirror/safari.ts';
 
 /** Seconds since 2001 of 2027-01-01. */
 const EXPIRY = Date.UTC(2027, 0, 1) / 1000 - 978_307_200;
@@ -69,22 +69,4 @@ it("reads every cookie on every page of Safari's binary cookie file", () => {
 
 it('refuses a file that is not a Safari cookie file', () => {
   assert.throws(() => parseBinaryCookies(Buffer.from('nope0000')), /not readable/);
-});
-
-it('turns a macOS privacy refusal into the Full Disk Access step, and leaves other errors alone', () => {
-  const refused = Object.assign(new Error('EPERM: operation not permitted, open'), { code: 'EPERM' });
-  assert.throws(
-    () =>
-      privately(() => {
-        throw refused;
-      }),
-    { message: FULL_DISK_ACCESS },
-  );
-  assert.throws(
-    () =>
-      privately(() => {
-        throw new Error('disk on fire');
-      }),
-    /disk on fire/,
-  );
 });

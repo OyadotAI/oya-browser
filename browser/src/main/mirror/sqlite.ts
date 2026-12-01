@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { copyIfPresent } from './copy.ts';
+import { copyPrivately } from './copy.ts';
 
 /** The rows `sql` answers from a copy of `file`, or none when there is no such file. */
 export function sqliteRows<T>(file: string, sql: string): T[] {
@@ -43,5 +43,5 @@ function numericRow(row: Record<string, unknown>): Record<string, unknown> {
 /** A source profile cannot redirect an offline read through a file symlink. */
 function copyDatabaseFile(source: string, destination: string): void {
   if (fs.existsSync(source) && fs.lstatSync(source).isSymbolicLink()) throw Error('Unsupported linked database file.');
-  copyIfPresent(source, destination);
+  copyPrivately(source, destination);
 }

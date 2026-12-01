@@ -3,11 +3,17 @@
  * of the person's real browser, and telling them plainly how it went. The
  * capture, the storage seeding and the socket are fakes; timers are mocked.
  */
-import { describe, it, beforeEach, afterEach, mock } from 'node:test';
+import { describe, it, beforeEach, afterEach, mock, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { Mirror } from '../../../../src/main/mirror/mirror.ts';
-import { MIRROR_ANSWER_TIMEOUT_MS, FULL_DISK_ACCESS_PANE } from '../../../../src/main/mirror/constants.ts';
-import { FULL_DISK_ACCESS } from '../../../../src/main/mirror/safari.ts';
+import {
+  MIRROR_ANSWER_TIMEOUT_MS,
+  FULL_DISK_ACCESS,
+  FULL_DISK_ACCESS_PANE,
+  OPEN_ACCESS_SETTINGS,
+  NOT_NOW,
+} from '../../../../src/main/mirror/constants.ts';
+import { startSentry } from '../../../../src/main/app/sentry.ts';
 import { flush } from '../../support/fakes.cjs';
 
 /** What a capture of Chrome with two profiles returns. */
@@ -21,6 +27,53 @@ const CAPTURED = {
     { profile: 'Profile 1', name: 'Home', lastUsed: false, cookies: [{ domain: 'a.test' }] },
   ],
 };
+
+/** Sentry integrations the desktop wires up; the fake SDK answers each with a stub. */
+const INTEGRATIONS = [
+  'sentryMinidump',
+  'onUncaughtException',
+  'onUnhandledRejection',
+  'electronContext',
+  'childProcess',
+  'mainProcessSession',
+  'preloadInjection',
+  'linkedErrors',
+  'dedupe',
+  'normalizePaths',
+  'functionToString',
+];
+/** Starts error reporting against a fake SDK and returns the errors it captured; stopped after the test. */
+function captureReports(t: TestContext): unknown[] {
+  const captured: unknown[] = [];
+  const sdk: any = { init() {}, captureException: (error: unknown) => captured.push(error), IPCMode: { Classic: 1 } };
+  for (const name of INTEGRATIONS) sdk[`${name}Integration`] = () => ({});
+  const start = (dsn: string) => startSentry(sdk, { dsn, env: {}, release: 't', shellSession: () => ({}) as any });
+  start('https://k@o1.ingest.sentry.io/2');
+  t.after(() => start(''));
+  return captured;
+}
+
+/**
+ * A mirror whose first capture macOS refuses and whose later ones succeed; the access question is
+ * answered with `answer`, and `ctx.activate()` brings Oya back to the front.
+ */
+function refusedOnce({ answer = OPEN_ACCESS_SETTINGS } = {}) {
+  let calls = 0;
+  const capture = mock.fn(async () => (calls++ ? CAPTURED : Promise.reject(new Error(FULL_DISK_ACCESS))));
+  const made = mirrorWith({ capture });
+  const ctx = made.ctx;
+  ctx.asked = [];
+  ctx.opened = [];
+  let onActive = () => {};
+  ctx.electron.dialog.showMessageBox = async (_win: unknown, options: any) => {
+    ctx.asked.push(options ?? _win);
+    return { response: answer };
+  };
+  ctx.electron.shell = { openExternal: async (url: string) => void ctx.opened.push(url) };
+  ctx.electron.app = { once: (_event: string, fn: () => void) => (onActive = fn) };
+  ctx.activate = () => onActive();
+  return { ...made, capture };
+}
 
 /** A mirror over a fake context; `capture` answers the capture, `up` is whether the socket is ready. */
 function mirrorWith({ capture = async (): Promise<any> => CAPTURED, up = true }: any = {}) {
@@ -86,13 +139,87 @@ describe('Mirror', () => {
     assert.equal(ctx.libraries['persist:oya-p-2'].bookmarks[0].url, 'https://chrome.test/Profile 1');
   });
 
-  it('opens the Full Disk Access setting when macOS keeps Safari private, and says what to do', async () => {
-    const { ctx, mirror } = mirrorWith({ capture: async () => Promise.reject(new Error(FULL_DISK_ACCESS)) });
-    const opened: string[] = [];
-    ctx.electron.shell = { openExternal: async (url: string) => void opened.push(url) };
-    await mirror.reimport('safari');
-    assert.deepEqual(opened, [FULL_DISK_ACCESS_PANE]);
+  it('asks for Full Disk Access when macOS keeps the files private, and opens the setting on Open Settings', async () => {
+    const { ctx, mirror } = refusedOnce();
+    await mirror.reimport('edge');
+    await flush();
+    assert.equal(ctx.asked[0].message, 'Allow Oya Browser to read your other browser');
+    assert.deepEqual(ctx.opened, [FULL_DISK_ACCESS_PANE]);
     assert.deepEqual(ctx.statuses.at(-1), { done: true, error: FULL_DISK_ACCESS });
+    assert.equal(ctx.config.values.pendingImport, 'edge');
+  });
+
+  it('leaves everything as it was when the person answers Not now', async () => {
+    const { ctx, mirror } = refusedOnce({ answer: NOT_NOW });
+    await mirror.reimport('edge');
+    await flush();
+    assert.deepEqual(ctx.opened, []);
+    assert.equal(ctx.config.values.pendingImport, undefined);
+  });
+
+  it('finishes the waiting import when the person comes back to Oya with access allowed', async () => {
+    const { ctx, mirror, capture } = refusedOnce();
+    await mirror.reimport('edge');
+    await flush();
+    ctx.activate();
+    await flush();
+    assert.deepEqual(
+      capture.mock.calls.map((c: any) => c.arguments[1]),
+      ['edge', 'edge'],
+    );
+    assert.equal(ctx.sent[0].type, 'mirror_persona');
+    assert.equal(ctx.config.values.pendingImport, undefined);
+  });
+
+  it('finishes the waiting import on the next launch, after macOS made Oya quit and reopen', async () => {
+    const capture = mock.fn(async () => CAPTURED);
+    const { ctx, mirror } = mirrorWith({ capture });
+    ctx.config.values.pendingImport = 'edge';
+    await mirror.maybeRun();
+    assert.equal(capture.mock.calls[0].arguments[1], 'edge');
+    assert.equal(ctx.sent[0].type, 'mirror_persona');
+    assert.equal(ctx.config.values.pendingImport, undefined);
+  });
+
+  it('keeps the import waiting when the person comes back before macOS lets Oya read the files', async () => {
+    let calls = 0;
+    const { ctx, mirror } = refusedOnce({ answer: NOT_NOW });
+    ctx.config.values.pendingImport = 'edge';
+    (mirror as any).capture = async () => (calls++ < 1 ? Promise.reject(new Error(FULL_DISK_ACCESS)) : CAPTURED);
+    await mirror.maybeRun();
+    await flush();
+    assert.equal(ctx.config.values.pendingImport, 'edge');
+    await mirror.maybeRun();
+    assert.equal(ctx.sent[0].type, 'mirror_persona');
+    assert.equal(ctx.config.values.pendingImport, undefined);
+  });
+
+  it('does not import again on the next sign-in after resuming a waiting import while pairing', async () => {
+    const capture = mock.fn(async () => CAPTURED);
+    const { ctx, mirror } = mirrorWith({ capture });
+    ctx.config.values.pendingImport = 'edge';
+    mirror.importOnConnect = true;
+    await mirror.maybeRun();
+    assert.equal(mirror.importOnConnect, false);
+  });
+
+  it('forgets a waiting import once the person starts another', async () => {
+    const { ctx, mirror } = mirrorWith();
+    ctx.config.values.pendingImport = 'edge';
+    await mirror.reimport('chrome');
+    assert.equal(ctx.config.values.pendingImport, undefined);
+  });
+
+  it('keeps an expected Full Disk Access refusal out of error reports, but reports any other capture failure', async (t) => {
+    const captured = captureReports(t);
+    const refused = mirrorWith({ capture: async () => Promise.reject(new Error(FULL_DISK_ACCESS)) });
+    refused.ctx.electron.shell = { openExternal: async () => {} };
+    await refused.mirror.reimport('edge');
+    assert.equal(captured.length, 0);
+    const broken = mirrorWith({ capture: async () => Promise.reject(new Error('disk on fire')) });
+    await broken.mirror.reimport('edge');
+    assert.equal(captured.length, 1);
+    assert.deepEqual(broken.ctx.statuses.at(-1), { done: true, error: 'disk on fire' });
   });
 
   it('remembers each finished import for the account page, the newest first, the last five only', async () => {

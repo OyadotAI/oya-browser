@@ -75,8 +75,18 @@ export const UINT32_BYTES = 4;
 export const SAFARI_PAGE_HEADER = 4;
 /** Bytes before a Safari binary cookie file's page-size table: the magic and the page count. */
 export const SAFARI_TABLE_START = 8;
-/** System Settings' Full Disk Access pane, where a person lets Oya read Safari's files. */
+/**
+ * What the person is told when macOS keeps another browser's files from Oya. One constant, so the
+ * run can recognise it, open the setting below and keep the expected refusal out of error reports.
+ */
+export const FULL_DISK_ACCESS =
+  "macOS keeps other browsers' data private. To import, turn on Oya Browser in System Settings > Privacy & Security > Full Disk Access.";
+/** System Settings' Full Disk Access pane, where a person lets Oya read another browser's files. */
 export const FULL_DISK_ACCESS_PANE = 'x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles';
+/** The access question's answer that opens System Settings: the default, a single press of Enter. */
+export const OPEN_ACCESS_SETTINGS = 0;
+/** The access question's answer that leaves it for now: what Escape picks. */
+export const NOT_NOW = 1;
 /** What the switch question calls the profile with no server name, as the Ask box's profile menu does. */
 export const DEFAULT_PROFILE_NAME = 'Default profile';
 /** The switch-profile question's answer that keeps the current profile: the default, and what Escape picks. */
