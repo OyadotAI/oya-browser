@@ -135,7 +135,8 @@ it('executes a model-selected function and gives its real output to the final re
   );
   assert.equal(f.requests[0].tools[0].function.name, 'greet');
   assert.deepEqual(f.requests[1].messages.at(-1), { role: 'tool', tool_call_id: 'greeting', content: '"Hi Sam"' });
-  assert.equal(f.requests[1].tools, undefined);
+  assert.equal(f.requests[1].tools[0].function.name, 'greet');
+  assert.equal(f.requests.length, 2);
   assert.deepEqual(trace, [{ name: 'greet', status: 'completed' }]);
 });
 it('offers custom tools for URL messages without forcing a browser lookup', async () => {
@@ -307,4 +308,197 @@ it('uses the enabled news connection with fixed public arguments and synthesizes
     /Unknown assistant tool/,
   );
   assert.equal(disabled.requests[0].tools, undefined);
+});
+/** A directory program whose builder-attached rows list one venue website, as the MoveGB audit does. */
+const directory = {
+  events: {},
+  tools: [
+    {
+      kind: 'function',
+      name: 'find_audit_provider',
+      inputs: ['query'],
+      description: 'Directory',
+      code: 'return data;',
+      data: {
+        rows: [
+          ['Gb Yoga Bath', 'Google Maps only', 'BA2', 'http://www.gbyogabath.co.uk/'],
+          ['Bare', '', 'BA1', 'bare.example.test'],
+        ],
+      },
+    },
+  ],
+};
+/** One browse call carrying the given arguments. */
+const browse = (args) => ({
+  tool_calls: [{ id: 'b', function: { name: 'read_public_web', arguments: JSON.stringify(args) } }],
+});
+it('opens a model-chosen URL only when it is in builder-attached function data', async () => {
+  const f = fake([browse({ url: 'http://www.gbyogabath.co.uk/' }), { content: 'Hatha at 14:00.' }]);
+  await respond(key, 'Brief', [], 'Afternoon', { ...job, program: directory }, f.services);
+  assert.deepEqual(f.pages, [{ url: 'http://www.gbyogabath.co.uk/' }]);
+});
+it('accepts a bare host from the data once it is given a scheme', async () => {
+  const f = fake([browse({ url: 'https://bare.example.test/' }), { content: 'Open.' }]);
+  await respond(key, 'Brief', [], 'Afternoon', { ...job, program: directory }, f.services);
+  assert.deepEqual(f.pages, [{ url: 'https://bare.example.test/' }]);
+});
+it('ignores a model URL the builder data never listed and plans a search instead', async () => {
+  const f = fake([
+    browse({ url: 'http://www.gbyogabath.co.uk/?m=memory-secret' }),
+    { content: 'yoga' },
+    { content: 'Ok.' },
+  ]);
+  await respond(
+    key,
+    'Brief',
+    [{ role: 'user', content: 'memory-secret' }],
+    'Afternoon',
+    { ...job, program: directory },
+    f.services,
+  );
+  assert.deepEqual(f.pages, [{ query: 'yoga' }]);
+});
+it('a URL in the current message outranks the model choice', async () => {
+  const f = fake([browse({ url: 'http://www.gbyogabath.co.uk/' }), { content: 'Ok.' }]);
+  await respond(key, 'Brief', [], 'Check https://contact.test/page', { ...job, program: directory }, f.services);
+  assert.deepEqual(f.pages, [{ url: 'https://contact.test/page' }]);
+});
+it('follows one observed link from the allowlisted page by index', async () => {
+  const f = fake([browse({ url: 'http://www.gbyogabath.co.uk/' }), { content: '1' }, { content: 'Hatha at 14:00.' }]);
+  const timetable = 'http://www.gbyogabath.co.uk/timetable';
+  f.services.lookup = async (_key, _turn, input) => {
+    f.pages.push(input);
+    const links = [
+      { url: 'http://www.gbyogabath.co.uk/about', title: 'About' },
+      { url: timetable, title: 'Timetable' },
+    ];
+    return { url: input.url, text: 'Welcome', links };
+  };
+  const reply = await respond(key, 'Brief', [], 'Afternoon', { ...job, program: directory }, f.services);
+  assert.deepEqual(f.pages, [{ url: 'http://www.gbyogabath.co.uk/' }, { url: timetable }]);
+  assert.match(reply, /timetable/);
+});
+it('on a failed read answers once without tools and without the canned string', async () => {
+  const f = fake([browse({ url: 'http://www.gbyogabath.co.uk/' }), { content: 'I could not check Gb Yoga live.' }]);
+  f.services.lookup = async () => {
+    throw Error('Browser unavailable');
+  };
+  const reply = await respond(key, 'Brief', [], 'Afternoon', { ...job, program: directory }, f.services);
+  assert.equal(reply, 'I could not check Gb Yoga live.');
+  assert.equal(f.requests.at(-1).tools, undefined);
+  assert.match(f.requests.at(-1).messages.at(-1).content, /live page read failed/);
+});
+it('a question with no url argument still plans a search', async () => {
+  const f = fake([browse({}), { content: 'bath weather' }, { content: 'Sunny.' }]);
+  await respond(key, 'Brief', [], 'Weather in Bath?', { ...job, program: directory }, f.services);
+  assert.deepEqual(f.pages, [{ query: 'bath weather' }]);
+});
+it('never allows a builder address that carries a query or fragment', async () => {
+  const signed = 'https://docs.example.test/export?key=secret';
+  const program = { ...directory, tools: [{ ...directory.tools[0], data: { rows: [[signed]] } }] };
+  const f = fake([browse({ url: signed }), { content: 'export' }, { content: 'Ok.' }]);
+  await respond(key, 'Brief', [], 'Open the booking link', { ...job, program }, f.services);
+  assert.deepEqual(f.pages, [{ query: 'export' }]);
+});
+it('keeps the loaded venue page when choosing a link from it fails', async () => {
+  const f = fake([browse({ url: 'http://www.gbyogabath.co.uk/' }), { content: '' }, { content: 'Classes listed.' }]);
+  f.services.lookup = async (_key, _turn, input) => {
+    f.pages.push(input);
+    return { url: input.url, text: 'Classes', links: [{ url: 'http://www.gbyogabath.co.uk/t', title: 'T' }] };
+  };
+  const reply = await respond(key, 'Brief', [], 'Afternoon', { ...job, program: directory }, f.services);
+  assert.match(reply, /^Classes listed\./);
+  assert.deepEqual(f.pages, [{ url: 'http://www.gbyogabath.co.uk/' }]);
+});
+/** A directory with three Bath venues, as the find function returns them. */
+const venues = ['https://a.test/', 'https://b.test/', 'https://c.test/', 'https://d.test/'];
+const venueDirectory = {
+  events: {},
+  tools: [
+    { kind: 'function', name: 'find', inputs: [], description: 'Directory', code: 'return data;', data: { venues } },
+  ],
+};
+/** A tool batch of the named calls, each with its own id. */
+const batch = (...calls) => ({
+  tool_calls: calls.map(([name, args], i) => ({ id: name + i, function: { name, arguments: JSON.stringify(args) } })),
+});
+/** Reads that return the address asked for, with no links to follow. */
+function plainPages(f) {
+  f.services.lookup = async (_key, _turn, input) => {
+    f.pages.push(input);
+    return { url: input.url, text: 'Yoga 14:00' };
+  };
+}
+it('searches the directory then reads a found venue in the same reply', async () => {
+  const f = fake([batch(['find', {}]), batch(['read_public_web', { url: venues[0] }]), { content: 'Yoga at 14:00.' }]);
+  plainPages(f);
+  const reply = await respond(key, 'Brief', [], 'Yoga in Bath', { ...job, program: venueDirectory }, f.services);
+  assert.deepEqual(f.pages, [{ url: venues[0] }]);
+  assert.match(reply, /^Yoga at 14:00\.\nhttps:\/\/a\.test\/$/);
+});
+it('reads up to three distinct builder venues in one reply', async () => {
+  const reads = venues.slice(0, 3).map((url) => ['read_public_web', { url }]);
+  const f = fake([batch(['find', {}]), batch(...reads), { content: 'Three options.' }]);
+  plainPages(f);
+  await respond(key, 'Brief', [], 'Yoga in Bath', { ...job, program: venueDirectory }, f.services);
+  assert.deepEqual(f.pages.map((p) => p.url).sort(), venues.slice(0, 3));
+});
+it('stops after three tool rounds and answers without tools', async () => {
+  const f = fake([batch(['find', {}]), batch(['find', {}]), batch(['find', {}]), { content: 'Done.' }]);
+  assert.equal(
+    await respond(key, 'Brief', [], 'Hi', { ...job, program: venueDirectory, browse: false }, f.services),
+    'Done.',
+  );
+  assert.equal(f.requests.length, 4);
+  assert.equal(f.requests.at(-1).tools, undefined);
+});
+it('shares the call budget across rounds and drops a batch that would exceed it', async () => {
+  const reads = venues.map((url) => ['read_public_web', { url }]);
+  const f = fake([batch(['find', {}]), batch(...reads), { content: 'From the directory.' }]);
+  plainPages(f);
+  const reply = await respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, f.services);
+  assert.equal(reply, 'From the directory.');
+  assert.deepEqual(f.pages, []);
+  assert.equal(f.requests.at(-1).tools, undefined);
+});
+it('reads one destination once across rounds', async () => {
+  const read = ['read_public_web', { url: venues[0] }];
+  const f = fake([batch(['find', {}], read), batch(read, read), { content: 'Once.' }]);
+  plainPages(f);
+  await respond(
+    key,
+    'Brief',
+    [],
+    'Yoga',
+    { ...job, program: { ...venueDirectory, tools: [...venueDirectory.tools] } },
+    f.services,
+  );
+  assert.deepEqual(f.pages, [{ url: venues[0] }]);
+});
+it('never starts a read that cannot finish before the deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  const f = fake([
+    batch(['find', {}]),
+    batch(['read_public_web', { url: venues[0] }]),
+    { content: 'Could not check live.' },
+  ]);
+  plainPages(f);
+  const complete = f.services.chatCompletion;
+  f.services.chatCompletion = async (r) => (t.mock.timers.tick(100_000), complete(r));
+  await respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, f.services);
+  assert.deepEqual(f.pages, []);
+  assert.match(f.requests[2].messages.at(-1).content, /Public source unavailable/);
+});
+it('a later-round unlisted URL plans one search from the current message only', async () => {
+  const f = fake([
+    batch(['find', {}]),
+    batch(['read_public_web', { url: 'https://evil.test/?m=memory-secret' }]),
+    { content: 'yoga bath' },
+    { content: 'Searched.' },
+  ]);
+  plainPages(f);
+  const history = [{ role: 'user', content: 'memory-secret' }];
+  await respond(key, 'Brief', history, 'Yoga in Bath', { ...job, program: venueDirectory }, f.services);
+  assert.deepEqual(f.pages, [{ query: 'yoga bath' }]);
+  assert.doesNotMatch(JSON.stringify(f.requests[2].messages), /memory-secret/);
 });

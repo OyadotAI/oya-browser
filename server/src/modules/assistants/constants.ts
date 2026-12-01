@@ -90,3 +90,17 @@ export const HEADLINE_CHARS = 240;
 export const CATALOG_CONCURRENT = 8;
 /** Project app searches per inbound rate window. */
 export const CATALOG_PER_WINDOW = 90;
+/** Model tool rounds in one reply: search the directory, read venue pages, then one more look before answering. */
+export const TOOL_ROUNDS = 3;
+/** Distinct public pages one reply may read, enough for the two or three options a contact is offered. */
+export const TURN_READS = 3;
+/** Time kept back from the reply deadline for the model calls inside a read and the final tool-free answer. */
+export const SYNTHESIS_MS = 40_000;
+/** Browser visits one read can make: the page itself and the one link followed from it. */
+export const READ_HOPS = 2;
+/** The window browser lookups are counted over, matching the hourly sandbox quota they draw on. */
+export const LOOKUP_WINDOW_MS = 3_600_000;
+/** Governed browsers one contact may start per hour: ten fully read replies, so no contact can drain a project. */
+export const CONTACT_LOOKUPS_PER_HOUR = 60;
+/** Governed browsers one project's assistants may start per hour, kept under the default hourly sandbox quota (500). */
+export const PROJECT_LOOKUPS_PER_HOUR = 400;

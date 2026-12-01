@@ -15,6 +15,7 @@ import { isUnclaimedAgentKey } from '../auth/service.ts';
 import { analysisText } from '../agent/element-index.ts';
 import { ROUTINE_SELF_URL } from '../routines/constants.ts';
 import { LOOKUP_MS, PAGE_CHARS, READY_POLL_MS, SEARCH_LINKS } from './constants.ts';
+import { admitLookup } from './lookup-admission.ts';
 
 /** Reject credentials and private destinations before provisioning, then enforce the same boundary at managed egress. */
 export async function destination(input) {
@@ -162,6 +163,7 @@ const stillLive = (row) =>
 /** No browser starts unless the assistant actually requests a lookup. */
 export async function lookup(key, turn, input) {
   const url = await destination(input);
+  await admitLookup(control().store, turn);
   const row = await allocate(key, turn);
   return visit(key, row, url).finally(() => retire(key, row).catch(() => {}));
 }

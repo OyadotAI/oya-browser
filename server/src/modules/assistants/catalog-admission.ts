@@ -24,13 +24,15 @@ async function live(tx, now) {
   const existing = await tx.get(KIND, ID);
   return (existing?.slots ?? []).filter((s) => s.until > now);
 }
+/** What a project over its app-search allowance is told. */
+const SEARCH_LIMIT = { reason: 'App search limit reached. Try again later.' };
 /** A project cannot monopolize the provider or search indefinitely across replicas. */
 async function reserve(tx, project, token) {
   const now = Date.now();
   const slots = await live(tx, now);
   if (slots.length >= CATALOG_CONCURRENT || slots.some((s) => s.project === project))
     throw new HttpError(Status.TOO_MANY_REQUESTS, 'App catalog busy. Retry shortly.');
-  await count(tx, project, 'catalog/' + project, CATALOG_PER_WINDOW, now, 'App search limit reached. Try again later.');
+  await count(tx, project, 'catalog/' + project, CATALOG_PER_WINDOW, now, SEARCH_LIMIT);
   slots.push({ token, project, until: now + COMPOSIO_TIMEOUT_MS });
   tx.put(KIND, ID, { id: ID, slots });
 }

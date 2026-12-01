@@ -6,6 +6,12 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+### Changed
+
+- Messaging assistants can open venue and supplier websites listed in their own attached data, and follow one link from that page, instead of only searching the web. A failed page read now gets an honest reply rather than asking the contact to send a link.
+- An assistant can use tools up to three times in one reply, so it can search its data and then read several sites in parallel.
+- Live web reads are limited to 60 an hour per contact and 400 an hour per project, so one contact cannot use up a project's browsers.
+
 ## [1.0.309](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.309) · 2026-12-01
 
 ### Changed
