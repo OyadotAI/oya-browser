@@ -6,6 +6,10 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+### Fixed
+
+- Release 1.0.312 was tagged but never deployed: a desktop test still pinned the old release pipeline conditions. This release ships its changes.
+
 ## [1.0.312](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.312) · 2026-12-01
 
 ### Changed

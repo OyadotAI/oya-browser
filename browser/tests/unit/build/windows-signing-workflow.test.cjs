@@ -15,8 +15,11 @@ const signingAction = './.github/actions/windows-signing';
 test('release signing needs CI, a protected environment and a version-tag push', () => {
   const job = document('.github/workflows/deploy-prod.yaml').jobs['build-windows'];
   assert.equal(job.environment, 'windows-signing');
-  assert.equal(job.needs, 'ci');
-  assert.equal(job.if, "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')");
+  assert.deepEqual(job.needs, ['ci', 'desktop-changes']);
+  // Still only a version-tag push after a green suite; a release with no desktop change skips the build.
+  assert.ok(job.if.includes("github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')"));
+  assert.ok(job.if.includes("needs.ci.result == 'success'"));
+  assert.ok(job.if.includes("needs.desktop-changes.outputs.changed != 'false'"));
   assert.equal(job.permissions['id-token'], 'write');
   const ancestry = job.steps.findIndex(step => step.run === 'node browser/build/verify-release-ref.cjs');
   const authenticate = job.steps.findIndex(step => step.uses === signingAction);
