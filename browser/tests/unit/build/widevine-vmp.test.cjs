@@ -2,6 +2,9 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { Arch } = require('electron-builder');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const afterPack = require('../../../build/widevine-vmp.cjs');
 const afterSign = require('../../../build/widevine-vmp-win.cjs');
 
@@ -34,4 +37,18 @@ test('a failed signing warns locally but fails a release that signed in to EVS',
   t.mock.method(console, 'warn', () => {});
   assert.doesNotThrow(() => afterPack.sign('app', fail, {}));
   assert.throws(() => afterPack.sign('app', fail, { OYA_VMP_REQUIRED: '1' }), /no evs/);
+});
+
+test("each arch's app loses castLabs' signatures before the universal merge, which refuses files that differ", (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vmp-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const resources = path.join(dir, 'Oya.app/Contents/Frameworks/Electron Framework.framework/Versions/A/Resources');
+  fs.mkdirSync(resources, { recursive: true });
+  fs.writeFileSync(path.join(resources, 'Electron Framework.sig'), 'arm64');
+  fs.writeFileSync(path.join(resources, 'Info.plist'), 'kept');
+  const { calls, run } = recorder();
+  afterPack({ electronPlatformName: 'darwin', arch: Arch.arm64, appOutDir: dir }, run, {});
+  assert.equal(fs.existsSync(path.join(resources, 'Electron Framework.sig')), false);
+  assert.equal(fs.existsSync(path.join(resources, 'Info.plist')), true);
+  assert.deepEqual(calls, []);
 });

@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+- The macOS app ships again with everything in 1.0.303 and 1.0.304: the universal build failed while merging the Intel and Apple Silicon apps, and 1.0.304 shipped for Windows only.
+
 ## [1.0.304](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.304) · 2026-12-01
 
 - Ships what 1.0.303 listed, whose build stopped at a version check that misread the Widevine Electron's version. The desktop also keeps Chromium's background network traffic off; only the Widevine module's own download stays on.

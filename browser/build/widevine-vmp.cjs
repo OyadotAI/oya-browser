@@ -7,6 +7,8 @@
  * fails the build; otherwise, as locally, it warns and goes on.
  */
 const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
 const { Arch } = require('electron-builder');
 
 /** The Python with castlabs-evs: setup-python's `python` on Windows, where there is no `python3`. */
@@ -22,10 +24,20 @@ function sign(appOutDir, run = execFileSync, env = process.env) {
   }
 }
 
-/** afterPack: macOS only, and only the universal app; signing each arch's half would break the universal merge. */
+/**
+ * Removes the VMP signatures castLabs ships in one arch's app. Each arch's differs, and the universal merge refuses
+ * any non-binary file that differs between the two (electron/universal), so they go before it; EVS then signs the
+ * merged app once, which is the signature Widevine checks.
+ */
+function dropArchSignatures(appOutDir) {
+  for (const file of fs.globSync('**/*.sig', { cwd: appOutDir })) fs.rmSync(path.join(appOutDir, file), { force: true });
+}
+
+/** afterPack, macOS only: each arch's app loses castLabs' signatures, and the universal app is signed once. */
 function afterPack(context, run, env) {
-  if (context.electronPlatformName !== 'darwin' || context.arch !== Arch.universal) return;
-  sign(context.appOutDir, run, env);
+  if (context.electronPlatformName !== 'darwin') return;
+  if (context.arch === Arch.universal) sign(context.appOutDir, run, env);
+  else dropArchSignatures(context.appOutDir);
 }
 
 /** afterSign: Windows only, once Authenticode has signed the executables. */
