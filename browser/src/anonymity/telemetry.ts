@@ -52,10 +52,12 @@ const TELEMETRY_SWITCHES = [
 ];
 
 /**
- * Switches that would stop Widevine's download and updates (Netflix, Disney+ and other DRM video need it). Kept off
- * only in an Electron that ships Widevine (castLabs, the desktop app); the Linux engine has none and keeps them.
+ * The switch that stops Widevine's download and updates (Netflix, Disney+ and other DRM video need it), measured on
+ * castLabs Electron 44: with it no CDM installs; disable-background-networking alone does not stop it, so that one
+ * stays on and Chromium's other background traffic stays off. Left off only in an Electron that ships Widevine
+ * (castLabs, the desktop app); the Linux engine has none and keeps it.
  */
-const WIDEVINE_BLOCKERS = new Set(['disable-background-networking', 'disable-component-update']);
+const WIDEVINE_BLOCKERS = new Set(['disable-component-update']);
 
 /** What a webRequest handler answers: cancel, or let through. */
 interface BlockAnswer {

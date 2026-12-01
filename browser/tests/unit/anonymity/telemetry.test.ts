@@ -46,12 +46,13 @@ describe('applyTelemetryFlags', () => {
       );
       return switches;
     };
-    const blockers = ['disable-background-networking', 'disable-component-update'];
+    const blockers = ['disable-component-update'];
     for (const name of blockers) assert.ok(names(false).includes(name), `${name} stays on without Widevine`);
     assert.deepEqual(
       names(true),
       names(false).filter((name) => !blockers.includes(name)),
     );
+    assert.ok(names(true).includes('disable-background-networking'), "Chromium's other background traffic stays off");
   });
 
   it('disables the phone-home features and background traffic', () => {
