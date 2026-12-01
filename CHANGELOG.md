@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+- The desktop apps are signed for Widevine, so Netflix plays in them; 1.0.303 to 1.0.305 shipped without that signature. A release now fails rather than ship a desktop app without it.
+
 ## [1.0.305](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.305) · 2026-12-01
 
 - The macOS app ships again with everything in 1.0.303 and 1.0.304: the universal build failed while merging the Intel and Apple Silicon apps, and 1.0.304 shipped for Windows only.
