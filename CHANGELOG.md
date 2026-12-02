@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+## [1.0.316](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.316) · 2026-12-02
+
 ### Fixed
 
 - An assistant's reaction marker could reach a contact as visible text when the model left it unclosed. It is now always removed.
