@@ -147,10 +147,14 @@ const oversized = (ctx, msg) =>
 /** Another round runs while the model asks for tools, the batch is a sane size and its function calls fit the program's budget. */
 const fitsBudget = (ctx, run, msg) =>
   !!msg?.tool_calls?.length && !oversized(ctx, msg) && run.used + builderCalls(ctx, msg) <= PROGRAM_LIMIT.calls;
-/** The final text with every page actually read listed after it, unless the reply already names it. */
+/**
+ * The final text, with the pages read listed after it only when the reply names no page itself. A reply that
+ * already links the venue it recommends used to end with the bare addresses of every other page that was read
+ * and not used, which no person would send.
+ */
 function cite(msg, urls: Set<string>) {
   const reply = content(msg);
-  return [reply, ...[...urls].filter((url) => !reply.includes(url))].join('\n');
+  return /https?:\/\//.test(reply) ? reply : [reply, ...urls].join('\n');
 }
 /** Page reads in a batch run together so three venues fit the deadline; builder functions keep their order. */
 async function toolResults(ctx, msg, run) {

@@ -6,6 +6,14 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+### Fixed
+
+- An assistant's reply that already links the page it recommends no longer ends with the bare addresses of other pages it read.
+
+### Security
+
+- Raised `glob` to 14.0.6 in the server.
+
 ## [1.0.316](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.316) · 2026-12-02
 
 ### Fixed

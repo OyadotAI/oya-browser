@@ -584,3 +584,11 @@ it('leaves an ordinary reply alone, and one promise the model repeats is sent as
   await respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, stubborn.services);
   assert.equal(stubborn.requests.length, 2);
 });
+
+it('adds no bare links after a reply that already links the venue it recommends', async () => {
+  const reads = venues.slice(0, 3).map((url) => ['read_public_web', { url }]);
+  const f = fake([batch(['find', {}], ...reads), { content: 'Flow at 18:00, £16: https://a.test/' }]);
+  plainPages(f);
+  const reply = await respond(key, 'Brief', [], 'Yoga Sunday', { ...job, program: venueDirectory }, f.services);
+  assert.equal(reply, 'Flow at 18:00, £16: https://a.test/');
+});
