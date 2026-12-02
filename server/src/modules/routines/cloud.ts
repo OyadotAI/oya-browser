@@ -15,7 +15,7 @@ import { Status } from '../../platform/http-status.ts';
 import { control, keyOfProject, terminal } from '../control/service.ts';
 import { createSandbox, isConfigured as sandboxConfigured } from '../../drivers/sandbox.ts';
 import { bookProvision } from '../browsers/lifecycle/provision.ts';
-import { isUnclaimedAgentKey } from '../auth/service.ts';
+import { isOwnerUnavailable, isUnclaimedAgentKey } from '../auth/service.ts';
 import { NEEDS_INPUT } from '../agent/chat.ts';
 import { container } from '../../app/container.ts';
 import * as repository from './repository.ts';
@@ -23,6 +23,8 @@ import { claim, finishRun } from './service.ts';
 import { isDue } from './schedule.ts';
 import type { Routine } from './rules.ts';
 import {
+  ROUTINE_ADMIT_ATTEMPTS,
+  ROUTINE_ADMIT_RETRY_MS,
   ROUTINE_CLOUD_POLL_MS,
   ROUTINE_CLOUD_READY_MS,
   ROUTINE_CLOUD_TICK_MS,
@@ -170,12 +172,37 @@ function personaOf(key: string, routine: Routine): string | undefined {
 /** Starts one cloud browser on `persona` (the default when absent), held to the same gates as starting one through the API. */
 async function launch(key: string, name: string, persona?: string): Promise<string> {
   if (!sandboxConfigured(key)) throw refuse('Oya Cloud browsers are not set up on this server.');
-  if (await isUnclaimedAgentKey(key)) throw refuse('Cloud routines need a claimed key.');
-  await container.billing.entitlements.admitCloud(key, 1);
+  await admit(key);
   if (!checkHourly('sandboxesPerHour', key).allowed) throw refuse('The hourly cloud browser quota is used up.');
   const made = await createSandbox({ apiKey: key, name: `Routine: ${name}`, persona });
   bookProvision(key, 1, [made], []);
   return made.browserId;
+}
+
+/** What a run says when its project's plan could not be read on any attempt. */
+const ADMIT_UNAVAILABLE =
+  "Couldn't confirm the project's plan (temporary). The run will try again at its next scheduled time.";
+
+/**
+ * Admits the run's browser, retrying only when the key's owner could not be read.
+ * The run is claimed before admission, so giving up at once on a passing storage
+ * hiccup would skip a whole scheduled run; a real refusal (a 402) is not retried.
+ */
+async function admit(key: string, attempt = 1): Promise<void> {
+  try {
+    await admitOnce(key);
+  } catch (err) {
+    if (!isOwnerUnavailable(err)) throw err;
+    if (attempt >= ROUTINE_ADMIT_ATTEMPTS) throw new Error(ADMIT_UNAVAILABLE, { cause: err });
+    await pause(ROUTINE_ADMIT_RETRY_MS);
+    return admit(key, attempt + 1);
+  }
+}
+
+/** One admission attempt: a claimed key, then the plan's caps and allowance. */
+async function admitOnce(key: string) {
+  if (await isUnclaimedAgentKey(key)) throw refuse('Cloud routines need a claimed key.');
+  await container.billing.entitlements.admitCloud(key, 1);
 }
 
 /** Waits until the browser's session is ready, failing when it ends first or takes too long. */
@@ -274,7 +301,7 @@ function whyUnfinished(run: PlaybookRun): string {
 }
 
 /** The run's steps, as one object so tests can stand in for the cloud. */
-export const steps = { launch, connected, ask, play };
+export const steps = { launch, admit, connected, ask, play };
 
 /**
  * The run's record from the agent's answer: done or failed, its reply and the

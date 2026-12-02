@@ -20,7 +20,14 @@ import {
   noteAgentKey,
   uncacheKey,
 } from './keys.ts';
-import { API_KEY_MAX_DAYS, DAY_MS, MAX_KEY_DAYS, MAX_PROJECT_NAME, MIN_KEY_DAYS } from './constants.ts';
+import {
+  API_KEY_MAX_DAYS,
+  DAY_MS,
+  MAX_KEY_DAYS,
+  MAX_PROJECT_NAME,
+  MIN_KEY_DAYS,
+  OWNER_RETRY_AFTER_S,
+} from './constants.ts';
 
 /** What a new project is called until its key's label names it. */
 const DEFAULT_PROJECT_NAME = /^Project [0-9a-f]{6}$/;
@@ -39,20 +46,33 @@ export async function getKeyOwner(key) {
   return lookupOwner(key);
 }
 
-/** Reads a key's owner from storage and caches a hit; a failure is logged and means no owner. */
+/**
+ * Reads a key's owner from storage and caches a hit. A failed read throws
+ * OwnerUnavailable rather than answering null: null means "nobody owns this key",
+ * and admission treated a swallowed failure that way, letting browsers and agent
+ * steps run with no plan check and no one billed.
+ */
 async function lookupOwner(key) {
-  try {
-    const owner = (await ownerRow(keyDigest(key)))?.user_id || null;
-    // Only cache a hit. Caching null would pin a key registered on another
-    // instance to "no account" for the life of the process, silently falling
-    // back to the server-wide OpenAI config.
-    if (owner) ownerCache.set(key, owner);
-    return owner;
-  } catch (e) {
-    console.error('[auth] Failed to resolve key owner:', e.message);
-    return null;
-  }
+  const owner = (await ownerRow(keyDigest(key)))?.user_id || null;
+  // Only cache a hit. Caching null would pin a key registered on another
+  // instance to "no account" for the life of the process, silently falling
+  // back to the server-wide OpenAI config.
+  if (owner) ownerCache.set(key, owner);
+  return owner;
 }
+
+/** The code an owner lookup that could not reach storage answers with, for callers that tolerate it. */
+export const OWNER_UNAVAILABLE = 'owner_unavailable';
+
+/** A 503 saying the key's owner could not be read just now: worth retrying, never the same as "no owner". */
+export const ownerUnavailable = () =>
+  new HttpError(Status.UNAVAILABLE, 'Could not look up who owns this key just now. Try again shortly.', {
+    code: OWNER_UNAVAILABLE,
+    retryAfter: OWNER_RETRY_AFTER_S,
+  });
+
+/** Whether `err` is an owner lookup that could not reach storage, which some callers answer as "no owner" on purpose. */
+export const isOwnerUnavailable = (err: unknown) => (err as HttpError)?.code === OWNER_UNAVAILABLE;
 
 /**
  * Who registered a key, for naming it in product events. Unlike getKeyOwner it
@@ -63,9 +83,18 @@ export async function registeredOwner(key) {
   return (await ownerRow(keyDigest(key)))?.user_id || null;
 }
 
-/** The api_keys row for a digest (its user_id, and agent_email for a key an agent made), or null. */
+/**
+ * The api_keys row for a digest (its user_id, and agent_email for a key an agent
+ * made), or null. A storage failure is logged and becomes OwnerUnavailable, so
+ * every reader answers a 503 rather than a bare 500 or, worse, "no owner".
+ */
 async function ownerRow(digest) {
-  return findKey(digest);
+  try {
+    return await findKey(digest);
+  } catch (e) {
+    console.error('[auth] Failed to read a key’s owner:', e.message);
+    throw ownerUnavailable();
+  }
 }
 
 /** A key's api_keys row: digest, display prefix and project, never the key. */

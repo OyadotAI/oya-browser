@@ -21,6 +21,7 @@ export {
   keyExpiry,
   registerAgentKey,
   isUnclaimedAgentKey,
+  isOwnerUnavailable,
   listApiKeys,
   deleteApiKey,
   onKeyRevoked,

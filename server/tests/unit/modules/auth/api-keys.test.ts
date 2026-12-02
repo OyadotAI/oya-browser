@@ -16,6 +16,8 @@ process.env.API_KEYS = [process.env.API_KEYS, ENV_KEY].filter(Boolean).join(',')
 const apiKeys = await import('../../../../src/modules/auth/api-keys.ts');
 const keys = await import('../../../../src/modules/auth/keys.ts');
 const { findKey } = await import('../../../../src/modules/auth/repository.ts');
+const { getConnection } = await import('../../../../src/platform/storage/index.ts');
+const { OWNER_RETRY_AFTER_S } = await import('../../../../src/modules/auth/constants.ts');
 const { control, projectId } = await import('../../../../src/modules/control/service.ts');
 const { registry } = await import('../../../../src/modules/browsers/registry.ts');
 const { sessions } = await import('../../../../src/modules/gateway/service.ts');
@@ -30,6 +32,22 @@ describe('getKeyOwner', () => {
   it('finds no owner for a missing or unknown key', async () => {
     assert.equal(await apiKeys.getKeyOwner(''), null);
     assert.equal(await apiKeys.getKeyOwner(keys.generateKey()), null);
+  });
+
+  it('answers 503 owner_unavailable, never "no owner", when storage cannot be read', async () => {
+    const select = mock.method(getConnection(), 'select', async () => {
+      throw new Error('pool exhausted');
+    });
+    const unavailable = { status: Status.UNAVAILABLE, code: 'owner_unavailable', retryAfter: OWNER_RETRY_AFTER_S };
+    await assert.rejects(apiKeys.getKeyOwner(keys.generateKey()), unavailable);
+    await assert.rejects(apiKeys.isUnclaimedAgentKey(keys.generateKey()), unavailable);
+    select.mock.restore();
+  });
+
+  it('tells an unavailable owner apart from any other error', () => {
+    assert.equal(apiKeys.isOwnerUnavailable(apiKeys.ownerUnavailable()), true);
+    assert.equal(apiKeys.isOwnerUnavailable(new Error('boom')), false);
+    assert.equal(apiKeys.isOwnerUnavailable(undefined), false);
   });
 });
 

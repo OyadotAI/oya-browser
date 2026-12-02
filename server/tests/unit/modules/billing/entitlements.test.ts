@@ -8,6 +8,12 @@ import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { Entitlements } from '../../../../src/modules/billing/entitlements.ts';
 import { PLANS, RESERVATION_MS, TRIAL_AGENT_STEPS } from '../../../../src/modules/billing/constants.ts';
+import { SERVER } from '../../../../src/modules/billing/reservations.ts';
+import { HttpError } from '../../../../src/platform/errors.ts';
+import { Status } from '../../../../src/platform/http-status.ts';
+
+/** A key whose owner lookup fails, as when storage cannot be reached. */
+const DOWN = 'k-down';
 
 /** 15 March 2026, midday UTC. */
 const NOW = Date.UTC(2026, 2, 15, 12);
@@ -29,7 +35,10 @@ function fixture({
   const deps = {
     find: async (userId) => rows[userId] ?? null,
     usageSince: async () => used,
-    ownerOf: async (key) => (key.startsWith('k-') ? key.split('-')[1] : null),
+    ownerOf: async (key) => {
+      if (key === DOWN) throw new HttpError(Status.UNAVAILABLE, 'owner unreadable', { code: 'owner_unavailable' });
+      return key.startsWith('k-') ? key.split('-')[1] : null;
+    },
     keyDigestsOf: async (userId) => new Set([`d:k-${userId}`, `d:k-${userId}-2`]),
     keyDigest: (key) => `d:${key}`,
     cloudKeys: () => cloud,
@@ -152,6 +161,15 @@ describe('Entitlements', () => {
     await e.admitCloud('env-key');
     await e.admitAgent('env-key');
     assert.deepEqual(billed, []);
+  });
+
+  it('refuses, reserving and billing nothing, when the key’s owner cannot be read', async () => {
+    const { e, billed } = fixture({ unclaimed: true });
+    const unavailable = { status: Status.UNAVAILABLE, code: 'owner_unavailable' };
+    await assert.rejects(e.admitCloud(DOWN), unavailable);
+    await assert.rejects(e.admitAgent(DOWN), unavailable, 'never falls back to the trial path');
+    assert.deepEqual(billed, []);
+    assert.equal(e.reservations.count(SERVER), 0);
   });
 
   it('gives a key nobody claimed a day of trial steps, then asks for a free account', async () => {

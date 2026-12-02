@@ -63,6 +63,8 @@ export const TOTP_CODE = /^\d{6}$/;
 
 /** Milliseconds in a day, for API key lifetimes. */
 export const DAY_MS = 86_400_000;
+/** How long a caller is told to wait (Retry-After, seconds) when a key's owner could not be read. */
+export const OWNER_RETRY_AFTER_S = 10;
 /** Shortest lifetime a new API key may be given, in days. */
 export const MIN_KEY_DAYS = 1;
 /** Longest lifetime a new API key may be given, in days: ten years. */
