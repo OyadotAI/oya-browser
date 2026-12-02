@@ -108,7 +108,7 @@ const webOnly = (ctx, msg) =>
  * one call budget and the reply deadline; a batch over budget is dropped and the model answers from what it has.
  */
 async function toolReply(ctx, messages, msg, turn, text) {
-  if (builderCalls(ctx, msg) > PROGRAM_LIMIT.calls) throw Error('Too many assistant tool calls.');
+  if (oversized(ctx, msg)) throw Error('Too many assistant tool calls.');
   const run = newRun(ctx, turn, text);
   for (let round = 1; fitsBudget(ctx, run, msg); round++) {
     run.used += builderCalls(ctx, msg);
@@ -124,9 +124,12 @@ function newRun(ctx, turn, text) {
 }
 /** Calls to the builder's own functions. Page reads are not counted here: they have their own cap and deadline, and counting them left no room to try more venues after a first batch found nothing. */
 const builderCalls = (ctx, msg) => msg.tool_calls.filter((call) => !isRead(ctx, call)).length;
-/** Another round runs while the model asks for tools and its function calls still fit the program's budget. */
+/** One batch may hold no more calls than every function call and every page read a reply is allowed. */
+const oversized = (ctx, msg) =>
+  builderCalls(ctx, msg) > PROGRAM_LIMIT.calls || msg.tool_calls.length > PROGRAM_LIMIT.calls + TURN_READS;
+/** Another round runs while the model asks for tools, the batch is a sane size and its function calls fit the program's budget. */
 const fitsBudget = (ctx, run, msg) =>
-  !!msg?.tool_calls?.length && run.used + builderCalls(ctx, msg) <= PROGRAM_LIMIT.calls;
+  !!msg?.tool_calls?.length && !oversized(ctx, msg) && run.used + builderCalls(ctx, msg) <= PROGRAM_LIMIT.calls;
 /** The final text with every page actually read listed after it, unless the reply already names it. */
 function cite(msg, urls: Set<string>) {
   const reply = content(msg);
@@ -171,12 +174,17 @@ const readFits = (ctx) => ctx.deadline - Date.now() >= READ_HOPS * LOOKUP_MS + S
 async function toolValue(ctx, call, { feeds: { read, news }, urls }) {
   const name = call.function?.name;
   if (isRead(ctx, call)) {
-    const page = await read(call);
-    if (page) urls.add(page.url);
-    return page ? evidence(page).content : 'Public source unavailable';
+    return readResult(await read(call), urls);
   }
   if (ctx.news && name === newsTool.function.name) return news();
   return runTool(ctx, call);
+}
+/** A page's text goes to the model once; asking for the same page again gets a short note, not the whole page a second time. */
+function readResult(page, urls: Set<string>) {
+  if (!page) return 'Public source unavailable';
+  if (urls.has(page.url)) return 'Already read above: ' + page.url;
+  urls.add(page.url);
+  return evidence(page).content;
 }
 /** A private tester sees only registered names and statuses. */
 async function runTool(ctx, call) {

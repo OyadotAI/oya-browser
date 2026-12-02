@@ -534,3 +534,22 @@ it('sends a plain reply as chat text, not markdown', async () => {
   const reply = await respond(key, 'Brief', [], 'Yoga?', { ...job, browse: false }, f.services);
   assert.equal(reply, 'Try *YogaKave: https://www.yogakave.com/* tomorrow.');
 });
+
+it('gives a repeated read of one page a short note, not the page again, and refuses an absurdly large batch', async () => {
+  const read = ['read_public_web', { url: venues[0] }];
+  const f = fake([batch(['find', {}], read, read, read), { content: 'Once.' }]);
+  plainPages(f);
+  await respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, f.services);
+  const results = f.requests
+    .at(-1)
+    .messages.filter((m) => m.role === 'tool')
+    .map((m) => m.content);
+  assert.equal(results.filter((text) => /Already read above/.test(text)).length, 2);
+  const flood = fake([batch(...Array(11).fill(read))]);
+  plainPages(flood);
+  await assert.rejects(
+    respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, flood.services),
+    /Too many/,
+  );
+  assert.deepEqual(flood.pages, []);
+});

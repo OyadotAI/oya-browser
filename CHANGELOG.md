@@ -6,6 +6,15 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+### Fixed
+
+- Release 1.0.314 was tagged but never deployed: its dependency audit failed on new advisories. This release ships its changes.
+
+### Security
+
+- Raised `tar` to 8.0.5, `minimatch` to 11.0.10 and `ws` to 8.23.1 to clear high-severity advisories in the server and in the desktop, console and root tooling.
+- An assistant refuses an oversized batch of tool calls, and a repeated read of the same page returns a short note rather than the page again.
+
 ## [1.0.314](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.314) · 2026-12-02
 
 ### Changed
