@@ -4,6 +4,8 @@
  */
 import { BYTES_PER_MIB } from '../platform/constants.ts';
 
+/** How often a replica that lost its owner-change listener tries to open it again. */
+export const OWNER_LISTEN_RETRY_MS = 60_000;
 /** Port the API listens on when PORT is unset. */
 export const DEFAULT_PORT = 3100;
 /** Radix for parsing PORT. */

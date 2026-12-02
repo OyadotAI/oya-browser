@@ -11,6 +11,7 @@ import { forwardHttp } from './modules/control/cluster.ts';
 import { startWorkers, stopWorkers, workerHealth } from './modules/control/worker.ts';
 import { startAssistants, stopAssistants } from './modules/assistants/index.ts';
 import { startCloudRoutines, stopCloudRoutines } from './modules/routines/cloud.ts';
+import { startOwnerChanges, stopOwnerChanges } from './app/owner-changes.ts';
 
 import 'dotenv/config';
 import { startFrontend } from './app/frontend.ts';
@@ -126,6 +127,7 @@ app.get('/readyz', async (req, res) => {
 startWorkers();
 startCloudRoutines();
 startAssistants();
+startOwnerChanges();
 const egressServer = process.env.OYA_EGRESS_PORT ? createEgressServer() : null;
 egressServer?.listen(Number(process.env.OYA_EGRESS_PORT), process.env.OYA_EGRESS_HOST || '127.0.0.1');
 
@@ -324,7 +326,7 @@ const closeStorage = async () => {
 /** Keep browser sockets and control storage available while assistant turns finish. */
 async function drainWorkers() {
   await stopAssistants();
-  await Promise.all([stopWorkers(), drainChats(), stopCloudRoutines()]);
+  await Promise.all([stopWorkers(), drainChats(), stopCloudRoutines(), stopOwnerChanges()]);
 }
 
 for (const signal of ['SIGTERM', 'SIGINT']) {

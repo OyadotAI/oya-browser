@@ -11,7 +11,7 @@
  */
 
 import { getConnection, USAGE_FIELDS } from './storage/index.ts';
-import { fingerprint } from './audit.ts';
+import { fingerprint, keyHash } from './audit.ts';
 import { DEFAULT_USAGE_FLUSH_MS, MS_PER_HOUR, MS_PER_SECOND, USAGE_ACTOR_CHARS } from './constants.ts';
 
 /** Every counter a key accumulates per hour; anything else passed to record() is ignored. */
@@ -32,8 +32,26 @@ const buckets = new Map();
 const live = new Map();
 /** Browser ids this server runs, whose time is also booked as cloud_seconds. */
 const cloud = new Set();
-/** fingerprint -> the user id that owns the key, learned when billing admits it. */
-const owners = new Map();
+/** Who a key's billed counters are booked to, and when that was last read. */
+interface Owner {
+  /** The owning user's id. */
+  userId: string;
+  /** The key's full digest, to read its owner again without the key. */
+  digest: string;
+  /** When the owner was learned, in ms. */
+  at: number;
+}
+
+/**
+ * fingerprint -> the key's owner, learned when billing admits it and read again
+ * once older than `ownerTtl`, so a project that changed hands is booked to its
+ * new owner without a restart.
+ */
+const owners = new Map<string, Owner>();
+/** Reads a key digest's owner (null for none), injected by the composition root; platform cannot import auth. */
+let resolveOwner: ((digest: string) => Promise<string | null>) | null = null;
+/** How old an owner may be before the next flush reads it again. */
+let ownerTtl = Infinity;
 /** [fingerprint, bucket] of ended hours whose last counts are not stored yet; the next flush writes them. */
 let retired = [];
 /** The counters a plan is priced on: each is also added to the owner's own row, which outlives any one key. */
@@ -45,7 +63,41 @@ export const personRow = (userId: string) => `u:${userId}`;
 
 /** Books this key's billed counters to `userId` from now on, so their plan sees them whichever key spent them. */
 export function billTo(apiKey, userId) {
-  if (apiKey && userId) owners.set(fingerprint(apiKey), userId);
+  if (apiKey && userId) owners.set(fingerprint(apiKey), { userId, digest: keyHash(apiKey), at: Date.now() });
+}
+
+/** Installs how owners are read again, and after how long, from the composition root. */
+export function setOwnerResolver(resolve: (digest: string) => Promise<string | null>, ttlMs: number) {
+  resolveOwner = resolve;
+  ownerTtl = ttlMs;
+}
+
+/**
+ * Marks a project's key owner as out of date and reads it again now, after the
+ * project changed hands. Its counters stay booked to the old owner until the
+ * new one is read, rather than to no one.
+ */
+export function forgetOwner(projectId: string) {
+  const prefix = projectId.slice('prj_'.length);
+  for (const owner of owners.values()) if (owner.digest.startsWith(prefix)) owner.at = 0;
+  void refreshOwners();
+}
+
+/** Reads again every owner older than `ownerTtl`; one that cannot be read keeps its old owner until the next try. */
+export async function refreshOwners() {
+  if (!resolveOwner) return;
+  const now = Date.now();
+  const due = [...owners].filter(([, owner]) => now - owner.at >= ownerTtl);
+  await Promise.all(due.map(([id, owner]) => refreshOwner(id, owner)));
+}
+
+/** Reads one key's owner again: a new owner replaces it, no owner drops it, a failed read leaves it. */
+async function refreshOwner(id: string, owner: Owner) {
+  const userId = await resolveOwner(owner.digest).catch(() => undefined);
+  // billTo may have written a newer answer while this one was being read.
+  if (userId === undefined || owners.get(id) !== owner) return;
+  if (userId) owners.set(id, { ...owner, userId, at: Date.now() });
+  else owners.delete(id);
 }
 
 /** Drops these fingerprints' counters, so a flush never writes back usage rows of an erased project. */
@@ -77,7 +129,7 @@ function recordId(id, field, n) {
   if (!id || !FIELDS.includes(field) || !Number.isFinite(n)) return;
   bucket(id).counters[field] += n;
   dirty = true;
-  const owner = owners.get(id);
+  const owner = owners.get(id)?.userId;
   if (owner && BILLED.includes(field)) bucket(personRow(owner)).counters[field] += n;
 }
 
@@ -223,7 +275,11 @@ function countersFrom(row) {
 
 /** How often counters are flushed: OYA_USAGE_FLUSH_MS, or the default. */
 const FLUSH_INTERVAL = Number(process.env.OYA_USAGE_FLUSH_MS) || DEFAULT_USAGE_FLUSH_MS;
-const timer = setInterval(() => flush().catch(() => {}), FLUSH_INTERVAL);
+// Owners are read again alongside the flush, never ahead of it: a slow read must not hold counters back.
+const timer = setInterval(() => {
+  void refreshOwners().catch(() => {});
+  flush().catch(() => {});
+}, FLUSH_INTERVAL);
 timer.unref?.();
 
 /** Stops the flush timer and writes out what is left, for shutdown. */
@@ -238,6 +294,8 @@ export function reset() {
   live.clear();
   cloud.clear();
   owners.clear();
+  resolveOwner = null;
+  ownerTtl = Infinity;
   retired = [];
   dirty = false;
 }

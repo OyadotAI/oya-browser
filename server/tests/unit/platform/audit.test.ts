@@ -9,6 +9,7 @@ import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync } from 'node:fs';
 import {
+  keyHash,
   OVERFLOW_FILE,
   anchor,
   audit,
@@ -32,6 +33,13 @@ import {
 
 /** Stored audit rows for one action. */
 const storedRows = (action: string) => getConnection().select('audit_log', { action });
+
+describe('keyHash', () => {
+  it('is the same digest auth stores a key under, so usage can read an owner by it', async () => {
+    const { keyDigest } = await import('../../../src/modules/auth/keys.ts');
+    assert.equal(keyHash('key-a'), keyDigest('key-a'));
+  });
+});
 
 describe('fingerprint', () => {
   it('is a short, stable hex digest of the key', () => {

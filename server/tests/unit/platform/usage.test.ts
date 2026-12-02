@@ -6,7 +6,7 @@
 import { describe, it, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import * as usage from '../../../src/platform/usage.ts';
-import { fingerprint } from '../../../src/platform/audit.ts';
+import { fingerprint, keyHash } from '../../../src/platform/audit.ts';
 import { getConnection } from '../../../src/platform/storage/index.ts';
 import { MS_PER_HOUR, MS_PER_SECOND } from '../../../src/platform/constants.ts';
 
@@ -120,6 +120,48 @@ describe('usage', () => {
     await getConnection().delete('usage', { api_key: fingerprint('key-a') });
     const [person] = await getConnection().select('usage', { api_key: usage.personRow('user-1') });
     assert.equal(person.agent_steps, 3);
+  });
+
+  describe('when a key changes owner', () => {
+    const TTL = 60_000;
+    /** The person row's agent_steps for `userId` after a drain. */
+    const stepsOf = async (userId: string) =>
+      (await getConnection().select('usage', { api_key: usage.personRow(userId) }))[0]?.agent_steps ?? 0;
+
+    it('books to the new owner once the old one is older than the TTL and read again', async () => {
+      usage.setOwnerResolver(async () => 'user-2', TTL);
+      usage.billTo('key-a', 'user-1');
+      mock.timers.tick(TTL);
+      await usage.refreshOwners();
+      usage.record('key-a', 'agent_steps', 4);
+      await usage.drain();
+      assert.deepEqual([await stepsOf('user-1'), await stepsOf('user-2')], [0, 4]);
+    });
+
+    it('keeps the old owner while it cannot be read, and stops booking a key that lost its owner', async () => {
+      usage.setOwnerResolver(async () => {
+        throw new Error('pool exhausted');
+      }, TTL);
+      usage.billTo('key-a', 'user-1');
+      mock.timers.tick(TTL);
+      await usage.refreshOwners();
+      usage.record('key-a', 'agent_steps', 1);
+      usage.setOwnerResolver(async () => null, TTL);
+      await usage.refreshOwners();
+      usage.record('key-a', 'agent_steps', 1);
+      await usage.drain();
+      assert.equal(await stepsOf('user-1'), 1);
+    });
+
+    it('reads the owner again at once when its project is forgotten, and only that project’s', async () => {
+      const resolved: string[] = [];
+      usage.setOwnerResolver(async (digest) => (resolved.push(digest), 'user-2'), TTL);
+      usage.billTo('key-a', 'user-1');
+      usage.billTo('key-b', 'user-1');
+      usage.forgetOwner(`prj_${keyHash('key-a').slice(0, 24)}`);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(resolved, [keyHash('key-a')]);
+    });
   });
 
   it('bills nothing to anyone for a key with no owner learned', () => {

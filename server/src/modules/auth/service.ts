@@ -12,6 +12,7 @@
  * accounts.ts and middleware.ts.
  */
 
+export { OWNER_CACHE_TTL_MS } from './constants.ts';
 export { keyDigest, knownKeys, authReady, validateApiKey, isFleetToken, agentKeyUnclaimed } from './keys.ts';
 export {
   getKeyOwner,
@@ -22,6 +23,8 @@ export {
   registerAgentKey,
   isUnclaimedAgentKey,
   isOwnerUnavailable,
+  ownerOfDigest,
+  forgetOwner,
   listApiKeys,
   deleteApiKey,
   onKeyRevoked,

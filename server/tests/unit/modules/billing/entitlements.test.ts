@@ -163,6 +163,14 @@ describe('Entitlements', () => {
     assert.deepEqual(billed, []);
   });
 
+  it('forgets only the named project’s paid flag', () => {
+    const { e } = fixture();
+    e.paidKeys.add('abc123full');
+    e.paidKeys.add('def456full');
+    e.forgetPaid('prj_abc123');
+    assert.deepEqual([...e.paidKeys], ['def456full']);
+  });
+
   it('refuses, reserving and billing nothing, when the key’s owner cannot be read', async () => {
     const { e, billed } = fixture({ unclaimed: true });
     const unavailable = { status: Status.UNAVAILABLE, code: 'owner_unavailable' };
