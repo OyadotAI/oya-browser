@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+## [1.0.315](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.315) · 2026-12-02
+
 ### Fixed
 
 - Release 1.0.314 was tagged but never deployed: its dependency audit failed on new advisories. This release ships its changes.
