@@ -452,14 +452,21 @@ it('stops after three tool rounds and answers without tools', async () => {
   assert.equal(f.requests.length, 4);
   assert.equal(f.requests.at(-1).tools, undefined);
 });
-it('shares the call budget across rounds and drops a batch that would exceed it', async () => {
-  const reads = venues.map((url) => ['read_public_web', { url }]);
-  const f = fake([batch(['find', {}]), batch(...reads), { content: 'From the directory.' }]);
+it('shares the function call budget across rounds and drops a batch that would exceed it', async () => {
+  const finds = Array(4).fill(['find', {}]);
+  const f = fake([batch(['find', {}]), batch(...finds), { content: 'From the directory.' }]);
   plainPages(f);
   const reply = await respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, f.services);
   assert.equal(reply, 'From the directory.');
-  assert.deepEqual(f.pages, []);
   assert.equal(f.requests.at(-1).tools, undefined);
+});
+it('tries more venues in a later round when the first batch of reads found nothing', async () => {
+  const read = (url) => ['read_public_web', { url }];
+  const first = batch(['find', {}], ...venues.slice(0, 3).map(read));
+  const f = fake([first, batch(read(venues[3])), { content: 'Found one at the fourth venue.' }]);
+  plainPages(f);
+  await respond(key, 'Brief', [], 'Yoga this afternoon', { ...job, program: venueDirectory }, f.services);
+  assert.deepEqual(f.pages.map((page) => page.url).sort(), venues);
 });
 it('reads one destination once across rounds', async () => {
   const read = ['read_public_web', { url: venues[0] }];

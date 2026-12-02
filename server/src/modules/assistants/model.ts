@@ -108,10 +108,10 @@ const webOnly = (ctx, msg) =>
  * one call budget and the reply deadline; a batch over budget is dropped and the model answers from what it has.
  */
 async function toolReply(ctx, messages, msg, turn, text) {
-  if (msg.tool_calls.length > PROGRAM_LIMIT.calls) throw Error('Too many assistant tool calls.');
+  if (builderCalls(ctx, msg) > PROGRAM_LIMIT.calls) throw Error('Too many assistant tool calls.');
   const run = newRun(ctx, turn, text);
-  for (let round = 1; fitsBudget(run, msg); round++) {
-    run.used += msg.tool_calls.length;
+  for (let round = 1; fitsBudget(ctx, run, msg); round++) {
+    run.used += builderCalls(ctx, msg);
     messages = [...messages, msg, ...(await toolResults(ctx, msg, run))];
     msg = await completion(ctx, messages, round < TOOL_ROUNDS ? ctx.tools : undefined);
   }
@@ -122,8 +122,11 @@ function newRun(ctx, turn, text) {
   const feeds = { news: newsLookup(ctx.signal), read: readCache(ctx, turn, text) };
   return { urls: new Set<string>(), used: 0, feeds };
 }
-/** Whether the model asked for tools and the whole batch still fits the reply's call budget. */
-const fitsBudget = (run, msg) => !!msg?.tool_calls?.length && run.used + msg.tool_calls.length <= PROGRAM_LIMIT.calls;
+/** Calls to the builder's own functions. Page reads are not counted here: they have their own cap and deadline, and counting them left no room to try more venues after a first batch found nothing. */
+const builderCalls = (ctx, msg) => msg.tool_calls.filter((call) => !isRead(ctx, call)).length;
+/** Another round runs while the model asks for tools and its function calls still fit the program's budget. */
+const fitsBudget = (ctx, run, msg) =>
+  !!msg?.tool_calls?.length && run.used + builderCalls(ctx, msg) <= PROGRAM_LIMIT.calls;
 /** The final text with every page actually read listed after it, unless the reply already names it. */
 function cite(msg, urls: Set<string>) {
   const reply = content(msg);

@@ -6,6 +6,14 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+### Changed
+
+- A messaging assistant can read up to six web pages in one reply, so it can try more venues when the first few have nothing suitable.
+
+### Fixed
+
+- An assistant waits longer for a web page's timetable or booking widget to arrive, and reads more of a long page, so class times further down are no longer cut off.
+
 ## [1.0.313](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.313) · 2026-12-01
 
 ### Fixed
