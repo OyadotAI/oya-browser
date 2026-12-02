@@ -43,7 +43,7 @@ export {
   updateProfile,
 } from './accounts.ts';
 export { verifyCaptcha } from './captcha.ts';
-export { ownedProjects, keysOf } from './repository.ts';
+export { ownedProjects, keysOf, projectKeyOwner, reassignProjectKey } from './repository.ts';
 export { mintImpersonation, impersonatedUser } from './impersonate.ts';
 export { isAdmin, adminEmails, adminMfaRequired } from './admins.ts';
 export { MFA_AAL } from './constants.ts';

@@ -5,7 +5,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { act, cleanup, render, renderHook, screen, fireEvent } from '@testing-library/react';
 import { ToastProvider, useToast } from '@/components/dashboard/toast';
-import { TOAST_LIFETIME_MS } from '@/components/dashboard/toast/constants';
+import { TOAST_LIFETIME_MS, TOAST_MS_PER_CHAR } from '@/components/dashboard/toast/constants';
 import { useToasts } from '@/components/dashboard/toast/use-toasts';
 
 /** Raises one toast on mount of its button. */
@@ -55,6 +55,17 @@ describe('useToasts', () => {
     act(() => result.current.toast('Gone soon'));
     expect(result.current.toasts.map((t) => t.msg)).toEqual(['Gone soon']);
     act(() => vi.advanceTimersByTime(TOAST_LIFETIME_MS));
+    expect(result.current.toasts).toEqual([]);
+  });
+
+  it('keeps a long toast on screen long enough to read it', () => {
+    vi.useFakeTimers();
+    const long = 'You own Payments. If an AI connector uses this project, reconnect it.'.repeat(2);
+    const { result } = renderHook(() => useToasts());
+    act(() => result.current.toast(long));
+    act(() => vi.advanceTimersByTime(TOAST_LIFETIME_MS));
+    expect(result.current.toasts).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(long.length * TOAST_MS_PER_CHAR - TOAST_LIFETIME_MS));
     expect(result.current.toasts).toEqual([]);
   });
 

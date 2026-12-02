@@ -28,6 +28,7 @@ import {
   MIN_KEY_DAYS,
   OWNER_CACHE_TTL_MS,
   OWNER_RETRY_AFTER_S,
+  MS_PER_SECOND,
   PROJECT_DIGEST_FROM,
 } from './constants.ts';
 
@@ -89,6 +90,8 @@ async function lookupOwner(digest: string, stale?: CachedOwner) {
 function staleOr(err: unknown, stale?: CachedOwner): string {
   if (!stale || !isOwnerUnavailable(err)) throw err;
   console.warn('[auth] serving an expired key owner while storage cannot be read');
+  // Back off: read again in OWNER_RETRY_AFTER_S, not on every request, so an outage does not stall the chat path.
+  stale.at = Date.now() - OWNER_CACHE_TTL_MS + OWNER_RETRY_AFTER_S * MS_PER_SECOND;
   return stale.owner;
 }
 

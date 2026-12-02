@@ -54,19 +54,27 @@ async function projectNames(memberships) {
   );
 }
 
-/** An owned project as the list shows it. */
+/** An owned project as the list shows it, with its pending transfer's expiry while one is open. */
 const ownedEntry = (r, labels) => ({
   id: r.id,
   name: AUTO_NAME.test(r.body.name) ? labels.get(r.id) || r.body.name : r.body.name,
   role: 'administrator',
   owner: true,
+  ...pendingOf(r.body),
 });
+
+/** `{ pendingTransfer: { expiresAt } }` while the project has an unexpired offer out, else nothing. */
+const pendingOf = (p) =>
+  p.pendingTransfer?.expiresAt > Date.now() ? { pendingTransfer: { expiresAt: p.pendingTransfer.expiresAt } } : {};
 
 /** Joined projects that still exist, as the list shows them. */
 const joinedEntries = (memberships, names) =>
   memberships
     .filter((m) => names.has(m.project))
-    .map((m) => ({ id: m.project, name: names.get(m.project), role: m.role, owner: false }));
+    .map((m) => ({ id: m.project, name: names.get(m.project), role: m.role, owner: false, ...handedTo(m) }));
+
+/** `{ transferredTo }`, the new owner's email, on a project this person handed over; else nothing. */
+const handedTo = (m) => (m.transferredTo ? { transferredTo: m.transferredTo } : {});
 
 /** Redeems a one-time invitation code; the user becomes a member with its role. */
 export async function joinProject(userId, code) {

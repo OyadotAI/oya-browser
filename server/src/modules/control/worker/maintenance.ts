@@ -6,6 +6,7 @@
 import { control, terminal } from '../service.ts';
 import { maintain as maintainRecordings } from '../../gateway/recorder.ts';
 import { container } from '../../../app/container.ts';
+import { repairTransfers } from '../http/project-transfer.ts';
 import { flags } from './state.ts';
 import { DAY_MS, MAINTENANCE_INTERVAL_MS } from './constants.ts';
 import { AUDIT_RETENTION_FLOOR_DAYS } from '../service/constants.ts';
@@ -26,6 +27,7 @@ export async function maintainControl(service = control()) {
   const now = Date.now();
   const projects = await service.store.list('project');
   await service.store.prune(now, auditCutoffs(projects, now));
+  await repairTransfers(projects);
   await forgetEndedCredentials(service);
   await maintainRecordings();
   await container.erasure.maintain();

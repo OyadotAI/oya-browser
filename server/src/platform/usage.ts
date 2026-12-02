@@ -12,7 +12,13 @@
 
 import { getConnection, USAGE_FIELDS } from './storage/index.ts';
 import { fingerprint, keyHash } from './audit.ts';
-import { DEFAULT_USAGE_FLUSH_MS, MS_PER_HOUR, MS_PER_SECOND, USAGE_ACTOR_CHARS } from './constants.ts';
+import {
+  DEFAULT_USAGE_FLUSH_MS,
+  MS_PER_HOUR,
+  MS_PER_SECOND,
+  OWNER_REFRESH_BATCH,
+  USAGE_ACTOR_CHARS,
+} from './constants.ts';
 
 /** Every counter a key accumulates per hour; anything else passed to record() is ignored. */
 export const FIELDS = USAGE_FIELDS;
@@ -79,16 +85,32 @@ export function setOwnerResolver(resolve: (digest: string) => Promise<string | n
  */
 export function forgetOwner(projectId: string) {
   const prefix = projectId.slice('prj_'.length);
-  for (const owner of owners.values()) if (owner.digest.startsWith(prefix)) owner.at = 0;
+  // A new object, not a changed one: a read already in flight for the old one must not write it back.
+  for (const [id, owner] of owners) if (owner.digest.startsWith(prefix)) owners.set(id, { ...owner, at: 0 });
   void refreshOwners();
 }
 
 /** Reads again every owner older than `ownerTtl`; one that cannot be read keeps its old owner until the next try. */
-export async function refreshOwners() {
+export function refreshOwners() {
+  refreshing ??= refreshDue().finally(() => (refreshing = null));
+  return refreshing;
+}
+
+/** The round in flight, so a slow database never has two overlapping. */
+let refreshing: Promise<void> | null = null;
+
+/**
+ * One round: owners of keys idle this hour are dropped (admission learns them
+ * again), and the active ones that are due are read a few at a time, so the
+ * round never takes the whole pool from requests.
+ */
+async function refreshDue() {
   if (!resolveOwner) return;
   const now = Date.now();
+  for (const id of owners.keys()) if (buckets.get(id)?.hour !== hourOf()) owners.delete(id);
   const due = [...owners].filter(([, owner]) => now - owner.at >= ownerTtl);
-  await Promise.all(due.map(([id, owner]) => refreshOwner(id, owner)));
+  for (let i = 0; i < due.length; i += OWNER_REFRESH_BATCH)
+    await Promise.all(due.slice(i, i + OWNER_REFRESH_BATCH).map(([id, owner]) => refreshOwner(id, owner)));
 }
 
 /** Reads one key's owner again: a new owner replaces it, no owner drops it, a failed read leaves it. */

@@ -29,6 +29,7 @@ const EXPIRY: Record<string, (body) => number | null> = {
   assistant_link: ownExpiry,
   ticket: ownExpiry,
   invite: ownExpiry,
+  project_transfer: ownExpiry,
   hold: ownExpiry,
   slack_state: ownExpiry,
   chatgpt_login: ownExpiry,

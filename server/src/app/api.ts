@@ -13,7 +13,9 @@ import { API_DESCRIBED, STATUS_CLASS_SIZE } from './constants.ts';
 import * as siteLogin from '../modules/challenges/login.ts';
 import { slackRouter } from '../modules/slack/service.ts';
 import { forwardHttp } from '../modules/control/cluster.ts';
-import { projectAccountRouter } from '../modules/control/membership.ts';
+import { projectAccountRouter, transferRoutes } from '../modules/control/membership.ts';
+import { connectedAccounts } from '../modules/config/service.ts';
+import { ownerChanged } from './owner-changes.ts';
 import { connectRouter } from '../mcp/oauth/index.ts';
 import { controlRouter } from '../modules/control/routes.ts';
 import { router as authRoutes } from '../modules/auth/routes.ts';
@@ -60,6 +62,17 @@ router.use(forwardHttp);
 router.use('/control', controlRouter);
 /** /slack, Slack alert installation and settings. */
 router.use('/slack', slackRouter);
+/** What a transfer reads from billing, config and the owner caches. */
+const TRANSFER_DEPS = {
+  /** A person's plan where this server has plans, else null. */
+  planOf: async (userId: string) => (hosted() ? container.billing.subscriptions.plan(userId) : null),
+  /** The outside accounts a project's key has connected, by name. */
+  connected: (key: string) => connectedAccounts(key),
+  /** Drops every replica's cached owner of a project. */
+  ownerChanged,
+};
+/** Handing a project to another account; ahead of the account router, which would otherwise claim /:id. */
+router.use('/auth/projects', transferRoutes(TRANSFER_DEPS));
 /** /auth/projects, the signed-in account's projects: list, join, rename, delete, keys. */
 router.use('/auth/projects', projectAccountRouter);
 /** /auth/connect, the signed-in person allows or turns down an app connecting over OAuth (claude.ai). */

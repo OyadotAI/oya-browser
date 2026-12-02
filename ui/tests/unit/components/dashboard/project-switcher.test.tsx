@@ -126,12 +126,103 @@ describe('ProjectSwitcher', () => {
 
   it('joining with an invitation code opens the project', async () => {
     const { spy } = await setup({ 'POST /auth/projects/join': [200, { project: 'shared' }] });
-    await userEvent.click(screen.getByRole('button', { name: /Join with invite/ }));
-    await userEvent.type(screen.getByPlaceholderText('Paste invitation code'), ' INV ');
+    await userEvent.click(screen.getByRole('button', { name: /Join with code/ }));
+    await userEvent.type(screen.getByPlaceholderText('Paste the code'), ' INV ');
     await userEvent.click(screen.getByRole('button', { name: 'Join project' }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith('Joined Support', 'success'));
     const join = spy.mock.calls.find(([url]) => url === '/auth/projects/join');
     expect(join?.[1]?.body).toBe(JSON.stringify({ code: 'INV' }));
+  });
+
+  describe('transferring a project', () => {
+    /** A code expiring 5 Jan 2099, in ms. */
+    const EXPIRES = Date.UTC(2099, 0, 5);
+    /** What reviewing a transfer code answers. */
+    const PREVIEW = {
+      project: 'given',
+      projectName: 'Payments',
+      fromEmail: 'ada@example.com',
+      connected: ['OpenAI'],
+      expiresAt: EXPIRES,
+      planRequired: false,
+    };
+    /** Opens Join with code and submits `code`. */
+    async function enterCode(code: string) {
+      await userEvent.click(screen.getByRole('button', { name: /Join with code/ }));
+      await userEvent.type(screen.getByPlaceholderText('Paste the code'), code);
+      await userEvent.click(screen.getByRole('button', { name: 'Join project' }));
+    }
+
+    it('the owner gets a one-time code, warned which connected accounts go with it', async () => {
+      const offer = { code: 'xfer_abc', expiresAt: EXPIRES, connected: ['OpenAI', 'Slack'] };
+      await setup({ 'POST /auth/projects/mine/transfer': [200, offer] });
+      await userEvent.click(screen.getByRole('button', { name: 'Options for Checkout' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Transfer Checkout' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Create transfer code' }));
+      expect(((await screen.findByRole('textbox', { name: 'Transfer code' })) as HTMLInputElement).value).toBe(
+        'xfer_abc',
+      );
+      expect(screen.getByText(/These connected accounts move with the project: OpenAI, Slack/)).toBeTruthy();
+    });
+
+    it('a connected desktop app is refused with what to do', async () => {
+      await setup({ 'POST /auth/projects/mine/transfer': [409, { code: 'desktop_connected', error: 'x' }] });
+      await userEvent.click(screen.getByRole('button', { name: 'Options for Checkout' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Transfer Checkout' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Create transfer code' }));
+      expect((await screen.findByRole('alert')).textContent).toContain('Log out of the Oya app first');
+    });
+
+    it('a pending code shows until when it works, and can be cancelled', async () => {
+      const pending = [{ ...PROJECTS[0], pendingTransfer: { expiresAt: EXPIRES } }, PROJECTS[1]];
+      const { spy } = await setup({
+        'GET /auth/projects': [200, pending],
+        'DELETE /auth/projects/mine/transfer': [200, { ok: true }],
+      });
+      await userEvent.click(screen.getByRole('button', { name: 'Options for Checkout' }));
+      expect(screen.getByText(/Transfer pending/)).toBeTruthy();
+      expect(screen.getByRole('button', { name: 'Transfer Checkout' }).textContent).toContain('New transfer code');
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel transfer' }));
+      await waitFor(() => expect(toast).toHaveBeenCalledWith('Transfer cancelled', 'success'));
+      expect(calls(spy)).toContain('DELETE /auth/projects/mine/transfer');
+    });
+
+    it('a transfer code is reviewed, read from the top, then taken over and opened', async () => {
+      const { setApiKey } = await setup({
+        'POST /auth/projects/transfer/preview': [200, PREVIEW],
+        'POST /auth/projects/transfer/accept': [200, { project: 'given', name: 'Payments' }],
+        'POST /auth/projects/given/access': [200, { token: 'cred-given' }],
+      });
+      await enterCode('xfer_abc');
+      const heading = await screen.findByRole('heading', { name: /Take over “Payments” from ada@example.com/ });
+      expect(document.activeElement).toBe(heading);
+      expect(screen.getByText(/The API key stays the same/)).toBeTruthy();
+      expect(screen.getByText(/It uses accounts ada@example.com connected: OpenAI/)).toBeTruthy();
+      await userEvent.click(screen.getByRole('button', { name: 'Take over project' }));
+      await waitFor(() => expect(setApiKey).toHaveBeenCalledWith('cred-given', 'given'));
+      expect(toast).toHaveBeenCalledWith(expect.stringContaining('You own Payments'), 'success');
+    });
+
+    it('a paid project for a free account offers an upgrade instead', async () => {
+      await setup({ 'POST /auth/projects/transfer/preview': [200, { ...PREVIEW, planRequired: true }] });
+      await enterCode('xfer_abc');
+      expect((await screen.findByRole('link', { name: 'Upgrade plan' })).getAttribute('href')).toBe(
+        '/dashboard/billing',
+      );
+      expect(screen.queryByRole('button', { name: 'Take over project' })).toBeNull();
+    });
+
+    it('an expired code says to ask for a new one', async () => {
+      await setup({ 'POST /auth/projects/transfer/preview': [404, { code: 'invalid_transfer', error: 'x' }] });
+      await enterCode('xfer_old');
+      expect((await screen.findByRole('alert')).textContent).toContain('Ask the owner for a new one');
+    });
+
+    it('a project you handed over says who owns it now', async () => {
+      const handed = [PROJECTS[0], { ...PROJECTS[1], transferredTo: 'bo@example.com' }];
+      await setup({ 'GET /auth/projects': [200, handed] });
+      expect(screen.getByText('Transferred to bo@example.com')).toBeTruthy();
+    });
   });
 
   it('restoring refuses a key that belongs to another project', async () => {

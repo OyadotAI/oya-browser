@@ -28,6 +28,12 @@ export type Field = {
   /** Sealed at rest, masked on read. */
   secret?: boolean;
   /**
+   * The outside account a secret signs in to, as a person reads it. A project
+   * that changes hands keeps these, still billed to whoever connected them, so
+   * both sides are told which ones by this name (never the value).
+   */
+  account?: string;
+  /**
    * The environment variable this field stands in for, which is what makes
    * providers.js and captcha.js work unchanged: they read an env object, and
    * `envFor()` hands them one with the key's values on top.
@@ -53,17 +59,17 @@ export type Field = {
 /** Every setting a key can hold through set(), and how each one is treated. */
 export const FIELDS: Record<string, Field> = {
   llm_provider: { validate: oneOf(() => Object.keys(LLM_DEFAULTS), 'llm_provider') },
-  openai_api_key: { secret: true, envVar: 'OPENAI_API_KEY' },
+  openai_api_key: { secret: true, account: 'OpenAI', envVar: 'OPENAI_API_KEY' },
   openai_base_url: { validate: validateBaseUrl },
   chat_model: {},
 
   browser_provider: { validate: oneOf(() => PROVIDER_CHOICES.map((p) => p.id), 'browser_provider') },
-  anchor_api_key: { secret: true, envVar: 'ANCHOR_API_KEY' },
-  browserbase_api_key: { secret: true, envVar: 'BROWSERBASE_API_KEY' },
+  anchor_api_key: { secret: true, account: 'Anchor', envVar: 'ANCHOR_API_KEY' },
+  browserbase_api_key: { secret: true, account: 'Browserbase', envVar: 'BROWSERBASE_API_KEY' },
   browserbase_project_id: { envVar: 'BROWSERBASE_PROJECT_ID' },
-  steel_api_key: { secret: true, envVar: 'STEEL_API_KEY' },
-  browseruse_api_key: { secret: true, envVar: 'BROWSERUSE_API_KEY' },
-  cdp_ws_url: { secret: true, envVar: 'OYA_CDP_WS_URL' },
+  steel_api_key: { secret: true, account: 'Steel', envVar: 'STEEL_API_KEY' },
+  browseruse_api_key: { secret: true, account: 'Browser Use', envVar: 'BROWSERUSE_API_KEY' },
+  cdp_ws_url: { secret: true, account: 'Remote browser (CDP)', envVar: 'OYA_CDP_WS_URL' },
 
   // Which runtime this key's Oya Cloud browsers run on. Docker and Kubernetes
   // only as the operator configured them; Daytona and ECS on the key's own
@@ -72,17 +78,17 @@ export const FIELDS: Record<string, Field> = {
     envVar: 'OYA_CLOUD_RUNTIME',
     validate: oneOf(() => SANDBOX_RUNTIMES, 'sandbox_runtime'),
   },
-  daytona_api_key: { secret: true, envVar: 'OYA_CLOUD_API_KEY' },
+  daytona_api_key: { secret: true, account: 'Daytona', envVar: 'OYA_CLOUD_API_KEY' },
   daytona_snapshot: { envVar: 'OYA_CLOUD_SNAPSHOT' },
   daytona_target: { envVar: 'OYA_CLOUD_TARGET' },
   // Where this key's ECS browsers run and how Oya signs in to its AWS account.
-  ecs: { secret: true, object: { validate: validateEcs, toEnv: ecsEnv, view: viewEcs } },
+  ecs: { secret: true, account: 'AWS (ECS)', object: { validate: validateEcs, toEnv: ecsEnv, view: viewEcs } },
 
   captcha_solver: {
     envVar: 'OYA_CAPTCHA_PROVIDER',
     validate: oneOf(() => ['capsolver', '2captcha'], 'captcha_solver'),
   },
-  captcha_api_key: { secret: true, envVar: 'OYA_CAPTCHA_API_KEY' },
+  captcha_api_key: { secret: true, account: 'Captcha solver', envVar: 'OYA_CAPTCHA_API_KEY' },
 
   onboarded: {},
   // When a desktop Oya browser last enrolled or paired with this key. Cloud

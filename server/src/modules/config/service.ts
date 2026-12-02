@@ -33,6 +33,7 @@ import { agentKeyUnclaimed } from '../auth/service.ts';
 import { credentialOf, desktopHeld } from './chatgpt-credential.ts';
 import type { ModelTransport } from '../../platform/llm/index.ts';
 import { onRequestLlm, requestLlm } from './request-llm.ts';
+import { getSlack } from './slack.ts';
 
 export { FIELDS, PROVIDER_CHOICES } from './fields.ts';
 
@@ -106,6 +107,16 @@ const llmView = (own, llm, host) => ({
 
 /** The view with the ExternalId to trust beside ecs, shown whether or not ECS is set so the role can be made first. */
 const withExternalId = (view, apiKey) => ({ ...view, ecs: { ...view.ecs, externalId: ecsExternalId(apiKey) } });
+
+/**
+ * The outside accounts a key has connected, by name only, never a value: the
+ * ones a project keeps, still billed to whoever connected them, when it changes hands.
+ */
+export function connectedAccounts(apiKey): string[] {
+  const own = plain(apiKey);
+  const named = Object.entries(FIELDS).filter(([field, spec]) => spec.account && own[field]);
+  return [...named.map(([, spec]) => spec.account), ...(getSlack(apiKey) ? ['Slack'] : [])];
+}
 
 /** Masked view for the dashboard and `oya init`. */
 export function get(apiKey) {

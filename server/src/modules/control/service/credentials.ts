@@ -37,7 +37,7 @@ function credentialRow(id, digest, p, { role, label, expiresAt, memberUser, sess
  * issued before the mark existed are known by their label, and only those: a service account a
  * person names "... connector" today is still a service account.
  */
-function isConnector(c) {
+export function isConnector(c) {
   if (c.connector) return true;
   return c.createdAt < CONNECTOR_MARK_SINCE && String(c.label).endsWith(CONNECTOR_SUFFIX);
 }

@@ -17,6 +17,20 @@ export const BEARER_PREFIX = 'Bearer ';
 export const INVITE_CODE_BYTES = 24;
 /** How long an invitation stays redeemable: seven days, in seconds. */
 export const INVITE_TTL_S = 604_800;
+/** Random bytes in a project transfer code. */
+export const TRANSFER_CODE_BYTES = 24;
+/**
+ * What every transfer code starts with, so the console's one "Join with code"
+ * box can tell a transfer from an invitation before sending it anywhere.
+ */
+export const TRANSFER_CODE_PREFIX = 'xfer_';
+/** How long a transfer code stays redeemable: seven days, in seconds, like an invitation. */
+export const TRANSFER_TTL_S = 604_800;
+/**
+ * Browsers a person runs on their own machine with the project's key. One that is
+ * connected blocks a transfer: after it, the new owner could drive that machine.
+ */
+export const DESKTOP_PROVIDERS = ['oya-desktop', 'oya-selfhosted'];
 /** Milliseconds per second. */
 export const MS_PER_SECOND = 1000;
 /** Lifetime of a console credential minted for a signed-in user. */

@@ -77,6 +77,23 @@ describe('getKeyOwner', () => {
       select.mock.restore();
     });
 
+    it('reads storage again only after a pause while it is down, not on every request', async () => {
+      mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const key = keys.generateKey();
+      await apiKeys.registerApiKey(key, 'user-stale', 'backoff');
+      mock.timers.tick(OWNER_CACHE_TTL_MS);
+      const select = breakStorage();
+      mock.method(console, 'warn', () => {});
+      mock.method(console, 'error', () => {});
+      await apiKeys.getKeyOwner(key);
+      await apiKeys.getKeyOwner(key);
+      assert.equal(select.mock.callCount(), 1);
+      mock.timers.tick(OWNER_RETRY_AFTER_S * 1000);
+      await apiKeys.getKeyOwner(key);
+      assert.equal(select.mock.callCount(), 2);
+      mock.restoreAll();
+    });
+
     it('forgets only the named project’s owner', async () => {
       const [moved, kept] = [keys.generateKey(), keys.generateKey()];
       await apiKeys.registerApiKey(moved, 'user-a', 'moved');
