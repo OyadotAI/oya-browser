@@ -6,6 +6,8 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+## [1.0.314](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.314) · 2026-12-02
+
 ### Changed
 
 - A messaging assistant can read up to six web pages in one reply, so it can try more venues when the first few have nothing suitable.
