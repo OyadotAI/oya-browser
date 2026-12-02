@@ -63,10 +63,13 @@ async function ownedProject(tx, userId: string, id: string) {
   return p;
 }
 
+/** Whether a session is a browser on someone's own machine, connected now with the project's key. */
+export const isDesktopSession = (x) => x.state === 'ready' && !x.managed && DESKTOP_PROVIDERS.includes(x.provider);
+
 /** Refuses while a browser on someone's own machine is connected to the project with its key. */
 async function refuseDesktop(tx, project: string) {
   const ready = await tx.list('session', { project, states: ['ready'] });
-  if (ready.some((x) => !x.managed && DESKTOP_PROVIDERS.includes(x.provider))) throw desktopConnected();
+  if (ready.some(isDesktopSession)) throw desktopConnected();
 }
 
 /** A new code, recognisable as a transfer code by its prefix. */
@@ -149,30 +152,83 @@ export async function acceptTransfer(deps: TransferDeps, userId: string, code: u
   const offer = await checkOffer(storeRead, code, userId);
   if (await paidToFree(deps, offer.from, userId))
     throw fault('plan_mismatch', 'This project is on a paid plan. Upgrade to take it over.', Status.CONFLICT);
-  if ((await projectKeyOwner(offer.project)) !== offer.from) throw notFound('Project');
+  await keyFollows(offer.project, offer.from);
   const email = (await getProfile(userId))?.email ?? null;
   const p = await control().store.transact((tx) => takeOver(tx, String(code).trim(), userId, email));
-  await settle(p.id, offer.from, userId, deps.ownerChanged);
+  await settle(p.id, offer.from, userId, { ownerChanged: deps.ownerChanged });
   return { project: p.id, name: p.name };
 }
 
-/** The accept transaction (steps 1–9): checked again inside it, so of two accepts exactly one wins. */
+/** Refuses (404) when the project's stored key is not under `from`: revoked meanwhile, billing would follow no one. */
+async function keyFollows(project: string, from: string) {
+  if ((await projectKeyOwner(project)) !== from) throw notFound('Project');
+}
+
+/** The accept transaction: the offer checked again inside it, so of two accepts exactly one wins. */
 async function takeOver(tx, code: string, userId: string, email: string | null) {
   const offer = await checkOffer((kind, id) => tx.get(kind, id), code, userId);
-  const p = await tx.get('project', offer.project);
+  return transferProject(tx, await tx.get('project', offer.project), offer.from, userId, email);
+}
+
+/**
+ * The one transfer both paths run (steps 3–9), the owner's accept and an admin's:
+ * no desktop connected, any pending code spent, the new owner set and marked,
+ * members swapped, the old roles' credentials revoked. One core, so the two cannot drift.
+ */
+async function transferProject(tx, p, from: string, to: string, toEmail: string | null, by = 'owner') {
   await refuseDesktop(tx, p.id);
-  await hand(tx, p, code, userId);
-  await swapMembers(tx, p.id, offer.from, userId, email);
-  await revokeForTransfer(tx, p.id, userId);
-  tx.emit(p.id, 'project.transferred', null, { from: offer.from, to: userId });
+  await hand(tx, p, to);
+  await swapMembers(tx, p.id, from, to, toEmail);
+  await revokeForTransfer(tx, p.id, to);
+  tx.emit(p.id, 'project.transferred', null, { from, to, by });
   return p;
 }
 
-/** Spends the code and makes `userId` the owner, marking the project until billing has followed (see settle). */
-async function hand(tx, p, code: string, userId: string) {
-  await tx.delete(KIND, hash(code));
+/** Spends any pending code and makes `userId` the owner, marking the project until billing has followed (see settle). */
+async function hand(tx, p, userId: string) {
+  if (p.pendingTransfer) await tx.delete(KIND, p.pendingTransfer.id);
   delete p.pendingTransfer;
   Object.assign(p, { ownerUser: userId, transferPending: { to: userId } });
+}
+
+/** The account an admin hands a project to. */
+export interface Recipient {
+  /** Their user id. */
+  id: string;
+  /** Their email, shown to the old owner as where it went. */
+  email: string | null;
+}
+
+/**
+ * An Oya admin moves project `id` from `from` to `to` directly: no code, and the
+ * owner is not asked. `from` is the owner the admin saw, so a stale page cannot
+ * move a project away from whoever owns it now. Paid→Free is not refused (an
+ * admin decides it on purpose); a connected desktop still is.
+ */
+export async function forceTransfer(ownerChanged: TransferDeps['ownerChanged'], move: Move) {
+  const { id, from, to, actor } = move;
+  if (to.id === from) throw fault('transfer_to_self', 'That account already owns this project.', Status.BAD_REQUEST);
+  await keyFollows(id, from);
+  const p = await control().store.transact((tx) => forceInTx(tx, move));
+  await settle(p.id, from, to.id, { ownerChanged, actor });
+  return { project: p.id, name: p.name };
+}
+
+/** The admin's transaction: the project still owned by the `from` the admin saw, then the shared core. */
+async function forceInTx(tx, { id, from, to }: Move) {
+  return transferProject(tx, await ownedProject(tx, from, id), from, to.id, to.email, 'oya_admin');
+}
+
+/** What an admin's transfer moves, from whom, to whom, and who did it. */
+export interface Move {
+  /** The project. */
+  id: string;
+  /** The owner the admin saw. */
+  from: string;
+  /** The new owner. */
+  to: Recipient;
+  /** The admin. */
+  actor: string;
 }
 
 /** The recipient stops being a member (they own it now); the old owner becomes an administrator member. */
@@ -204,13 +260,22 @@ const revokedByTransfer = (c, to: string) =>
  * drop the old one, and the marker is cleared. Best effort: what fails here is
  * repaired by maintenance while the marker stands, so the accept still succeeds.
  */
-async function settle(project: string, from: string | null, to: string, ownerChanged?: (id: string) => Promise<void>) {
+async function settle(project: string, from: string | null, to: string, how: Settling = {}) {
   try {
-    await follow(project, to, ownerChanged);
-    audit({ action: 'project.transfer', actorUser: to, targetType: 'project', targetId: project, meta: { from } });
+    await follow(project, to, how.ownerChanged);
+    const actorUser = how.actor ?? to;
+    audit({ action: 'project.transfer', actorUser, targetType: 'project', targetId: project, meta: { from, to } });
   } catch (e) {
     console.error(`[transfer] ${project} has its new owner; billing catches up at the next maintenance:`, e.message);
   }
+}
+
+/** How a settle runs: the broadcast to use (none from maintenance), and who acted (the new owner unless an admin). */
+interface Settling {
+  /** Drops every replica's cached owner. */
+  ownerChanged?: (id: string) => Promise<void>;
+  /** Who the audit names as having moved it. */
+  actor?: string;
 }
 
 /** Steps 10–12, in order: the stored key, every replica's caches, then the marker. */

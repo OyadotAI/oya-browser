@@ -18,6 +18,8 @@ import {
 } from './http/project-transfer.ts';
 
 export { AUTO_NAME, inviteMember, removeMember, projectAccess, roleIn };
+export { adminProjects, type AdminProject } from './http/projects.ts';
+export { forceTransfer, type Recipient, type Move } from './http/project-transfer.ts';
 
 /** Routes for a signed-in user's projects, keyed by user rather than API key. */
 export const projectAccountRouter = Router();

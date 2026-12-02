@@ -350,6 +350,14 @@ export const adminSetPlan = (token: string, id: string, request: Record<string, 
     body: JSON.stringify(request),
   });
 
+/** Moves a project from one account to another for support: no code, the owner not asked. Admins only. */
+export const adminTransfer = (token: string, id: string, request: Record<string, unknown>) =>
+  account(`/admin/projects/${encodeURIComponent(id)}/transfer`, 'Could not transfer the project', {
+    method: 'POST',
+    headers: authHeaders(token),
+    body: JSON.stringify(request),
+  });
+
 /** Adds hours and hosted AI dollars for this period. Admins only. */
 export const adminGrant = (token: string, id: string, request: Record<string, unknown>) =>
   account(`/admin/users/${encodeURIComponent(id)}/grants`, 'Could not grant allowance', {

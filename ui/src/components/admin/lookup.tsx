@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import { Search } from 'lucide-react';
 import { BillingAdjustment } from './billing-adjustment';
+import { OwnedProjects } from './project-transfer';
 import { Section, Table, Tile } from './parts';
 import { dayOf, hours, utcTime } from './model';
 import { TopUsers } from './overview-sections';
@@ -126,6 +127,7 @@ function FoundPerson({
         <Tile label="Since" value={dayOf(p.standing.since)} />
       </div>
       <CustomerKeys p={p} />
+      <OwnedProjects key={`projects-${p.profile.id}`} s={s} p={p} changed={changed} />
       <BillingAdjustment key={p.profile.id} p={p} s={s} changed={changed} />
     </div>
   );

@@ -237,3 +237,45 @@ describe('repairTransfers', () => {
     assert.deepEqual((await project()).transferPending, { to });
   });
 });
+
+describe('forceTransfer (an admin moving a project)', () => {
+  /** An admin's move of the project from `from` to `to`. */
+  const move = (owner = from, recipient = to) => ({
+    id,
+    from: owner,
+    to: { id: recipient, email: `${recipient}@example.test` },
+    actor: 'admin-1',
+  });
+
+  it('moves it with no code, cancels a pending one, and keeps the old owner as an administrator', async () => {
+    const { code } = await transfer.offerTransfer(deps().d, from, id);
+    const { d, changed } = deps();
+    assert.deepEqual(await transfer.forceTransfer(d.ownerChanged, move()), { project: id, name: 'Acme' });
+    assert.equal((await project()).ownerUser, to);
+    assert.equal(await projectKeyOwner(id), to);
+    assert.deepEqual(changed, [id]);
+    assert.equal((await control().store.get('membership', `${id}:${from}`)).role, 'administrator');
+    assert.equal((await control().events(key)).at(-1).detail.by, 'oya_admin', 'the project log says an admin moved it');
+    await assert.rejects(transfer.previewTransfer(deps().d, 'someone', code), { code: 'invalid_transfer' });
+  });
+
+  it('refuses the owner as recipient, a stale owner, a missing key, and a connected desktop', async () => {
+    await assert.rejects(transfer.forceTransfer(deps().d.ownerChanged, move(from, from)), { code: 'transfer_to_self' });
+    await assert.rejects(transfer.forceTransfer(deps().d.ownerChanged, move('someone-else')), { status: 404 });
+    await session('s-admin', 'oya-desktop');
+    await assert.rejects(transfer.forceTransfer(deps().d.ownerChanged, move()), { code: 'desktop_connected' });
+    await getConnection().delete('api_keys', { project: id });
+    await assert.rejects(transfer.forceTransfer(deps().d.ownerChanged, move()), { status: 404 });
+    assert.equal((await project()).transferPending, undefined, 'a refusal leaves no marker');
+  });
+
+  it('lets exactly one of an admin’s move and an owner’s accept win', async () => {
+    const { code } = await transfer.offerTransfer(deps().d, from, id);
+    await getConnection().upsert('profiles', [{ id: 'third', email: 'third@example.test', created_at: '2026-01-01' }]);
+    const results = await Promise.allSettled([
+      transfer.acceptTransfer(deps().d, 'third', code),
+      transfer.forceTransfer(deps().d.ownerChanged, move()),
+    ]);
+    assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  });
+});

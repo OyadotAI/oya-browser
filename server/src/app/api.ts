@@ -42,7 +42,7 @@ import { billingRoutes, hosted } from '../modules/billing/index.ts';
 import { whoamiRoutes } from '../modules/auth/whoami.ts';
 import { router as pingRoutes } from '../modules/telemetry/ping-routes.ts';
 import { router as keelPingRoutes } from '../modules/telemetry/keel-routes.ts';
-import { router as adminRoutes } from '../modules/admin/index.ts';
+import { router as adminRoutes, adminTransferRoutes } from '../modules/admin/index.ts';
 
 // Imported by control/routes.js, control/worker.js and the tests.
 export { MAX_FILE_BYTES, validData } from './http.ts';
@@ -157,6 +157,8 @@ router.use(pingRoutes);
 router.use(keelPingRoutes);
 /** The admin page: overview, a person by email, licenses. Company accounts only. */
 router.use(adminRoutes);
+/** POST /admin/projects/:id/transfer, an admin moves a project for support; built with the owner-cache broadcast. */
+router.use(adminTransferRoutes(ownerChanged));
 
 /**
  * A path under /api that no route claims: said as a 404 in the API's own shape,
