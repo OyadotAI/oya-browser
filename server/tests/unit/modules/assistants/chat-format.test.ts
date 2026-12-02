@@ -53,3 +53,9 @@ it('never restyles an address or inline code', () => {
 it('turns a bold heading and triple-star emphasis into single chat bold', () => {
   assert.equal(chatText('### **Monday**\n***both***'), '*Monday*\n*both*');
 });
+it('takes a reaction whose closing bracket the model dropped, and never shows the marker', () => {
+  assert.deepEqual(splitReaction('[react:🎉 Glad you enjoyed it!'), { text: 'Glad you enjoyed it!', reaction: '🎉' });
+});
+it('removes a marker that names a reaction in words', () => {
+  assert.deepEqual(splitReaction('[react:thumbsup] Done.'), { text: 'Done.' });
+});

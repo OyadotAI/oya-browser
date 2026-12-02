@@ -6,6 +6,15 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+### Fixed
+
+- An assistant's reaction marker could reach a contact as visible text when the model left it unclosed. It is now always removed.
+- An assistant that replied only that it would look, and then did nothing, is now pushed to use its tools in the same reply.
+
+### Changed
+
+- Dependency updates for the server, desktop app and root tooling.
+
 ## [1.0.315](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.315) · 2026-12-02
 
 ### Fixed

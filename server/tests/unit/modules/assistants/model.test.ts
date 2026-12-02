@@ -553,3 +553,34 @@ it('gives a repeated read of one page a short note, not the page again, and refu
   );
   assert.deepEqual(flood.pages, []);
 });
+
+it('pushes a reply that only promises to look into using its tools in the same turn', async () => {
+  const read = ['read_public_web', { url: venues[0] }];
+  const f = fake([
+    { content: 'I’ll check yoga near Walcot for Thursday.' },
+    batch(['find', {}], read),
+    { content: 'Yoga at 18:30.' },
+  ]);
+  plainPages(f);
+  const reply = await respond(
+    key,
+    'Brief',
+    [],
+    'Yoga near Walcot Thursday',
+    { ...job, program: venueDirectory },
+    f.services,
+  );
+  assert.match(reply, /^Yoga at 18:30\./);
+  assert.match(f.requests[1].messages.at(-1).content, /cannot send another message later/);
+});
+it('leaves an ordinary reply alone, and one promise the model repeats is sent as it is', async () => {
+  const plain = fake([{ content: 'What day suits you?' }]);
+  assert.equal(
+    await respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, plain.services),
+    'What day suits you?',
+  );
+  assert.equal(plain.requests.length, 1);
+  const stubborn = fake([{ content: 'Let me check.' }, { content: 'I’ll look into it.' }]);
+  await respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, stubborn.services);
+  assert.equal(stubborn.requests.length, 2);
+});

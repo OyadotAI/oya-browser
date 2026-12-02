@@ -35,8 +35,14 @@ export function chatText(reply: string) {
   return apply(RULES, held).replace(new RegExp(HOLD + '(\\d+)' + HOLD, 'g'), (_hold, index) => kept[Number(index)]);
 }
 
-/** A reaction the model asked for, written in the reply as [react:X]. */
-const MARK = new RegExp(`\\[react:\\s*([^\\]\\n]{0,${REACTION_MARK_CHARS}})\\]\\s*`, 'gi');
+/**
+ * A reaction the model asked for, written in the reply as [react:X]. Models sometimes drop the closing bracket, so an
+ * emoji straight after the opening is taken with or without it; a contact once received a bare "[react:🎉 Glad…".
+ */
+const MARK = new RegExp(
+  `\\[react:\\s*(?:([^\\]\\s\\p{L}\\p{N}]{1,${REACTION_MARK_CHARS}})\\s*\\]?|[^\\]\\n]{0,${REACTION_MARK_CHARS}}\\])\\s*`,
+  'giu',
+);
 /** Emoji compare without the variation selector, which models add or drop at will. */
 const bare = (emoji: string) => emoji.replace(/\uFE0F/g, '').trim();
 /** A reply's words, and the reaction that goes on the contact's own message. */

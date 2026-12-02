@@ -39,6 +39,17 @@ const READ_FAILED = {
   content:
     'The live page read failed. Say which details you could not check live. Do not invent times, prices or availability. Offer the venue link or a handover to the team.',
 };
+/**
+ * A reply that only promises to look. An assistant cannot send a second message later, so the promise is the whole
+ * answer and the contact waits for nothing.
+ */
+// ponytail: English phrases only; move to a model-side check if assistants in other languages defer the same way.
+const DEFERS = /\bI(?:’|'| wi)ll (?:check|look|find|search|see what|get back)\b|\blet me (?:check|look|find|search)\b/i;
+const ACT_NOW = {
+  role: 'system',
+  content:
+    'You said you would look, but you cannot send another message later. Use the tools now and answer with what you find, or ask the one question you still need answered.',
+};
 const NO_BROWSING = {
   role: 'system',
   content: 'Public browsing is disabled. If a request requires a lookup, say you cannot open the page.',
@@ -84,13 +95,19 @@ function bounded(signal, work): Promise<string> {
     work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
   });
 }
+/** The model's first move. A reply that only promises to look gets one push to use its tools in this same turn. */
+async function decided(ctx, messages) {
+  const msg = await completion(ctx, messages, ctx.tools);
+  if (msg?.tool_calls?.length || !ctx.tools?.length || !DEFERS.test(msg?.content || '')) return msg;
+  return completion(ctx, [...messages, { role: 'assistant', content: msg.content }, ACT_NOW], ctx.tools);
+}
 /** After the first decision, private context is used again only for final synthesis with all tools disabled. */
 async function answer(ctx, messages, text, turn) {
   const direct = ctx.browse && !ctx.news && !ctx.program.tools.length && publicUrl(text);
   if (direct) return fromWeb(ctx, messages, visit(ctx, turn, { url: direct }));
   ctx.tools = offeredTools(ctx);
   if (!ctx.browse) messages = [...messages, NO_BROWSING];
-  const msg = await completion(ctx, messages, ctx.tools);
+  const msg = await decided(ctx, messages);
   if (!msg?.tool_calls?.length) return content(msg);
   if (webOnly(ctx, msg)) return fromWeb(ctx, messages, publicEvidence(ctx, turn, text, msg.tool_calls[0]));
   return toolReply(ctx, messages, msg, turn, text);
