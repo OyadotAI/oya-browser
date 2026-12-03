@@ -10,6 +10,28 @@ import { Updater } from '../../../../src/main/app/updater.ts';
 import { UpdateHandlers } from '../../../../src/main/ipc/updates.ts';
 import { UPDATE_FIRST_CHECK_MS, UPDATE_CHECK_INTERVAL_MS } from '../../../../src/main/app/constants.ts';
 
+/** The real setImmediate, kept before the tests mock timers: it runs after Node has judged pending rejections. */
+const realImmediate = setImmediate;
+
+/** The rejections nobody handled while `run` ran and settled. */
+async function unhandledDuring(run: () => unknown): Promise<unknown[]> {
+  const seen: unknown[] = [];
+  const note = (reason: unknown): void => void seen.push(reason);
+  process.on('unhandledRejection', note);
+  await run();
+  await new Promise((resolve) => realImmediate(resolve));
+  process.off('unhandledRejection', note);
+  return seen;
+}
+
+/** A check that finds an update whose download then drops: electron-updater emits 'error' and rejects the download. */
+function droppedDownload(autoUpdater: any): () => Promise<unknown> {
+  return async () => {
+    autoUpdater.emit('error', new Error('net::ERR_QUIC_PROTOCOL_ERROR'));
+    return { downloadPromise: Promise.reject(new Error('net::ERR_QUIC_PROTOCOL_ERROR')) };
+  };
+}
+
 /** A fake electron-updater autoUpdater that counts its checks. */
 function fakeAutoUpdater(): any {
   const autoUpdater: any = new EventEmitter();
@@ -153,5 +175,19 @@ describe('Updater', () => {
     };
     const state = await handlers['check-for-updates']();
     assert.deepEqual([state.state, state.message], ['error', '404']);
+  });
+
+  it('leaves no unhandled rejection when a scheduled download drops', async () => {
+    await setUp(true).start();
+    autoUpdater.checkForUpdates = droppedDownload(autoUpdater);
+    assert.deepEqual(await unhandledDuring(() => mock.timers.tick(UPDATE_FIRST_CHECK_MS)), []);
+    assert.equal(statuses.at(-1)[1].state, 'error');
+  });
+
+  it('leaves no unhandled rejection when a manual check finds a download that drops', async () => {
+    await setUp(true).start();
+    autoUpdater.checkForUpdates = droppedDownload(autoUpdater);
+    assert.deepEqual(await unhandledDuring(() => handlers['check-for-updates']()), []);
+    assert.equal(statuses.at(-1)[1].state, 'error');
   });
 });
