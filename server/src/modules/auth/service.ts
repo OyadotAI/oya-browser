@@ -25,6 +25,7 @@ export {
   isOwnerUnavailable,
   ownerOfDigest,
   forgetOwner,
+  expireOwners,
   listApiKeys,
   deleteApiKey,
   onKeyRevoked,

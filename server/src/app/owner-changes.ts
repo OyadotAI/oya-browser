@@ -6,7 +6,7 @@
  * on their own (OWNER_CACHE_TTL_MS): the broadcast makes the change fast, the
  * expiry makes it certain. SQLite runs one process, so there is no one to tell.
  */
-import { forgetOwner } from '../modules/auth/service.ts';
+import { expireOwners, forgetOwner } from '../modules/auth/service.ts';
 import * as usage from '../platform/usage.ts';
 import { OWNER_CHANNEL, listen, signal, storageConfig } from '../platform/storage/index.ts';
 import { container } from './container.ts';
@@ -49,7 +49,11 @@ export function startOwnerChanges() {
   timer.unref?.();
 }
 
-/** Opens the listener unless one is open; a failure leaves it for the next tick. */
+/**
+ * Opens the listener unless one is open; a failure leaves it for the next tick.
+ * Once it is open, every cached owner is read again: changes broadcast while it
+ * was down were lost, so they are caught now rather than when each entry expires.
+ */
 function ensureListening() {
   const url = postgresUrl();
   if (listening || !url) return;
@@ -58,7 +62,21 @@ function ensureListening() {
   };
   const pending = listen(url, OWNER_CHANNEL, forgetHere, lost);
   listening = pending;
-  pending.catch(lost);
+  pending.then(resync, lost);
+}
+
+/** A project id prefix every project shares, so usage's per-project forget marks every entry. */
+const EVERY_PROJECT = 'prj_';
+
+/**
+ * Marks every cached and booked owner to be read again. Expired, not dropped, so
+ * a storage outage that took the listener down still serves the last known owner.
+ * The paid flags are kept: dropping them would cut the proxy off every running
+ * browser, and each is learned again at its key's next admission.
+ */
+function resync() {
+  expireOwners();
+  usage.forgetOwner(EVERY_PROJECT);
 }
 
 /** Stops listening, for shutdown and tests. */

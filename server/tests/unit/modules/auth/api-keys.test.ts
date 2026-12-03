@@ -94,6 +94,22 @@ describe('getKeyOwner', () => {
       mock.restoreAll();
     });
 
+    it('expiring every owner reads each again, and still serves it while storage is down', async () => {
+      mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const [moved, held] = [keys.generateKey(), keys.generateKey()];
+      await apiKeys.registerApiKey(moved, 'user-old', 'moved');
+      await apiKeys.registerApiKey(held, 'user-held', 'held');
+      assert.equal(await apiKeys.getKeyOwner(held), 'user-held');
+      await moveKey(moved, 'user-new');
+      apiKeys.expireOwners();
+      assert.equal(await apiKeys.getKeyOwner(moved), 'user-new');
+      apiKeys.expireOwners();
+      breakStorage();
+      mock.method(console, 'warn', () => {});
+      assert.equal(await apiKeys.getKeyOwner(held), 'user-held', 'not a 503');
+      mock.restoreAll();
+    });
+
     it('forgets only the named project’s owner', async () => {
       const [moved, kept] = [keys.generateKey(), keys.generateKey()];
       await apiKeys.registerApiKey(moved, 'user-a', 'moved');

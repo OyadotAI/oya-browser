@@ -111,6 +111,16 @@ export function forgetOwner(projectId: string) {
   for (const digest of ownerCache.keys()) if (digest.startsWith(prefix)) ownerCache.delete(digest);
 }
 
+/**
+ * Marks every cached owner as expired, after changes may have been missed (the
+ * broadcast listener was down). Expired, not deleted: if storage is still down,
+ * each lookup can serve the owner it had rather than answering 503.
+ */
+export function expireOwners() {
+  generation++;
+  for (const [digest, cached] of ownerCache) ownerCache.set(digest, { ...cached, at: 0 });
+}
+
 /** The code an owner lookup that could not reach storage answers with, for callers that tolerate it. */
 export const OWNER_UNAVAILABLE = 'owner_unavailable';
 
