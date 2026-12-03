@@ -66,7 +66,7 @@ import { handleMcpRequest, handlePoolMcpRequest } from './mcp/server.ts';
 import { oauthRouter } from './mcp/oauth/index.ts';
 import { chatgptCallback } from './modules/config/routes.ts';
 import { CHATGPT_CALLBACK_PATH } from './modules/config/constants.ts';
-import { validateApiKey, authReady } from './modules/auth/service.ts';
+import { validateApiKey, authReady, warnIfNoAdmins } from './modules/auth/service.ts';
 import { registry } from './modules/browsers/registry.ts';
 import { pool } from './modules/gateway/routing.ts';
 import { PUBLIC_DIR, DOWNLOADS_DIR } from './platform/paths.ts';
@@ -110,6 +110,8 @@ const stopReporting = startReporting(container.billing.reporter);
 await license.load();
 if (!process.env.OYA_TEST_SCRATCH)
   await license.start({ version: RELEASE_VERSION, browsers: () => registry.browsers.size });
+// After start: the license is only verified there, so before it every server reads as self-hosted.
+warnIfNoAdmins();
 
 await control().store.get('meta', 'draining'); // fail fast when control storage is unreachable
 await migrateLegacy();

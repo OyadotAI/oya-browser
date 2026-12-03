@@ -1,10 +1,19 @@
 /**
- * Unit tests for who may open the admin page: the domain rule, the explicit
- * OYA_ADMIN_EMAILS list, and the second factor OYA_ADMIN_REQUIRE_MFA asks for.
+ * Unit tests for who may open the admin page: the domain rule (hosted only),
+ * the explicit OYA_ADMIN_EMAILS list, and the second factor OYA_ADMIN_REQUIRE_MFA asks for.
  */
-import { describe, it, afterEach, mock } from 'node:test';
+import { describe, it, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { adminOnly, isAdmin } from '../../../../src/modules/admin/access.ts';
+import { warnIfNoAdmins } from '../../../../src/modules/auth/service.ts';
+import * as license from '../../../../src/platform/license/index.ts';
+
+/** A license module that says whether this is Oya's hosted deployment. */
+const deployment = (hosted: boolean) => ({
+  start() {},
+  admit: () => ({ ok: true, message: '' }),
+  isHosted: () => hosted,
+});
 
 /** A confirmed user with this email. */
 const user = (email: string, confirmed = true) => ({
@@ -22,7 +31,12 @@ function gate(req) {
 
 describe('admin access', () => {
   const saved = { list: process.env.OYA_ADMIN_EMAILS, mfa: process.env.OYA_ADMIN_REQUIRE_MFA };
+  beforeEach(() => {
+    delete process.env.OYA_ADMIN_EMAILS;
+    license.setModuleForTests(deployment(true));
+  });
   afterEach(() => {
+    license.setModuleForTests(null);
     for (const [name, value] of [
       ['OYA_ADMIN_EMAILS', saved.list],
       ['OYA_ADMIN_REQUIRE_MFA', saved.mfa],
@@ -31,7 +45,31 @@ describe('admin access', () => {
       else process.env[name] = value;
   });
 
-  it('lets in a confirmed address at the company domain, whatever its case', () => {
+  it('self-hosted with no list has no admins, not even at the company domain', () => {
+    license.setModuleForTests(deployment(false));
+    assert.equal(isAdmin(user('mk@getoya.ai')), false);
+    license.setModuleForTests(null);
+    assert.equal(isAdmin(user('mk@getoya.ai')), false, 'no license module is not hosted');
+  });
+
+  it('self-hosted with a list lets in the addresses it lists', () => {
+    license.setModuleForTests(deployment(false));
+    process.env.OYA_ADMIN_EMAILS = 'ops@example.com';
+    assert.equal(isAdmin(user('ops@example.com')), true);
+  });
+
+  it('warns at boot only when self-hosted with no list', (t) => {
+    const warn = t.mock.method(console, 'warn', () => {});
+    warnIfNoAdmins({});
+    assert.equal(warn.mock.callCount(), 0, 'hosted');
+    license.setModuleForTests(deployment(false));
+    warnIfNoAdmins({ OYA_ADMIN_EMAILS: 'ops@example.com' });
+    assert.equal(warn.mock.callCount(), 0, 'listed');
+    warnIfNoAdmins({});
+    assert.match(warn.mock.calls[0].arguments[0], /OYA_ADMIN_EMAILS not set, so this server has no admins/);
+  });
+
+  it('hosted with no list lets in a confirmed address at the company domain, whatever its case', () => {
     assert.equal(isAdmin(user('mk@getoya.ai')), true);
     assert.equal(isAdmin(user('MK@GetOya.AI')), true);
   });
