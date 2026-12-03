@@ -106,9 +106,10 @@ interface Listed {
   transferPending?: unknown;
 }
 
-/** Maintenance: finishes every transfer a crash or a race left half done. */
+/** Maintenance: finishes every transfer a crash or a race left half done; one that fails waits for the next pass. */
 export async function repairTransfers(projects: Listed[], ownerChanged?: OwnerChanged) {
-  for (const { id } of projects.filter((x) => x.transferPending)) await repairOne(id, ownerChanged);
+  for (const { id } of projects.filter((x) => x.transferPending))
+    await repairOne(id, ownerChanged).catch((e) => console.error(`[transfer] ${id} not repaired yet:`, e?.message));
 }
 
 /**

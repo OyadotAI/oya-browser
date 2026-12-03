@@ -139,7 +139,12 @@ function Buttons({
       <button type="button" className={BUTTON} onClick={close}>
         Cancel
       </button>
-      <button type="button" className={BUTTON} disabled={!t.ready} onClick={() => void t.submit()}>
+      <button
+        type="button"
+        className={`${BUTTON} border-red/40 text-red hover:border-red`}
+        disabled={!t.ready}
+        onClick={() => void t.submit()}
+      >
         {t.panel.busy ? 'Transferring…' : 'Transfer project'}
       </button>
     </div>

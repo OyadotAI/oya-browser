@@ -39,7 +39,7 @@ export default function ToastCard({ item, onDismiss }: Props) {
     >
       <Icon className="w-4 h-4 shrink-0" />
       <span>{item.msg}</span>
-      <button onClick={onDismiss} className="ml-1 opacity-60 hover:opacity-100 transition-colors">
+      <button onClick={onDismiss} aria-label="Dismiss" className="ml-1 opacity-60 hover:opacity-100 transition-colors">
         <X className="w-3.5 h-3.5" />
       </button>
     </motion.div>

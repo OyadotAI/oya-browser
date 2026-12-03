@@ -165,6 +165,24 @@ describe('usage', () => {
     });
   });
 
+  it('reads an owner marked out of date during a round right after that round', async () => {
+    let release = () => {};
+    const read: string[] = [];
+    usage.setOwnerResolver(async (digest) => {
+      read.push(digest);
+      if (read.length === 1) await new Promise<void>((r) => (release = r));
+      return 'user-1';
+    }, 60_000);
+    for (const key of ['key-a', 'key-b']) (usage.billTo(key, 'user-1'), usage.record(key, 'commands', 1));
+    usage.forgetOwner(`prj_${keyHash('key-a').slice(0, 24)}`);
+    await new Promise((resolve) => setImmediate(resolve));
+    const next = usage.refreshOwners();
+    usage.forgetOwner(`prj_${keyHash('key-b').slice(0, 24)}`);
+    release();
+    await next;
+    assert.deepEqual(read, [keyHash('key-a'), keyHash('key-b')]);
+  });
+
   it('stops reading owners of keys idle this hour, and never runs two rounds at once', async () => {
     let reads = 0;
     usage.setOwnerResolver(async () => (reads++, 'user-1'), 60_000);

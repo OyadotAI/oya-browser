@@ -286,6 +286,21 @@ describe('settling after a race', () => {
     assert.equal(await projectKeyOwner(id), to);
   });
 
+  it('a repair that fails is logged and does not stop the next one, or maintenance', async () => {
+    await patchRow(control(), 'project', id, { ownerUser: to, transferPending: { id: 'm', to } });
+    const real = control().store.get.bind(control().store);
+    const get = mock.method(control().store, 'get', async (kind: string, key: string) => {
+      if (key === 'prj_broken') throw new Error('down');
+      return real(kind, key);
+    });
+    const logged = mock.method(console, 'error', () => {});
+    await transfer.repairTransfers([{ id: 'prj_broken', transferPending: {} }, await project()]);
+    get.mock.restore();
+    logged.mock.restore();
+    assert.equal(logged.mock.callCount(), 1);
+    assert.equal(await projectKeyOwner(id), to);
+  });
+
   it('a transfer is audited once, when it commits', async () => {
     const { code } = await transfer.offerTransfer(deps().d, from, id);
     await transfer.acceptTransfer(deps().d, to, code);

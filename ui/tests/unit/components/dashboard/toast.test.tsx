@@ -69,6 +69,12 @@ describe('useToasts', () => {
     expect(result.current.toasts).toEqual([]);
   });
 
+  it('names the close button, so a screen reader can dismiss the toast', () => {
+    setup('Saved', 'success');
+    fireEvent.click(screen.getByText('raise'));
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy();
+  });
+
   it('removes a toast early on dismiss', () => {
     const { result } = renderHook(() => useToasts());
     act(() => result.current.toast('Close me', 'error'));

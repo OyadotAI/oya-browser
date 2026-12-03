@@ -91,13 +91,19 @@ export function forgetOwner(projectId: string) {
 }
 
 /** Reads again every owner older than `ownerTtl`; one that cannot be read keeps its old owner until the next try. */
-export function refreshOwners() {
-  refreshing ??= refreshDue().finally(() => (refreshing = null));
+export function refreshOwners(): Promise<void> {
+  if (refreshing) return (again ??= refreshing.then(nextRound, nextRound));
+  refreshing = refreshDue().finally(() => (refreshing = null));
   return refreshing;
 }
 
+/** Starts the round asked for while the last one ran, whether that one finished or failed. */
+const nextRound = () => ((again = null), refreshOwners());
+
 /** The round in flight, so a slow database never has two overlapping. */
 let refreshing: Promise<void> | null = null;
+/** One more round, asked for while one ran: an owner marked out of date mid-round is read in it, not at the next flush. */
+let again: Promise<void> | null = null;
 
 /**
  * One round: owners of keys idle this hour, with no browser open, are dropped
