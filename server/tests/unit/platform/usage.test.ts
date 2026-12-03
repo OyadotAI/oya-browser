@@ -18,6 +18,8 @@ const storedRow = async (key: string) => (await getConnection().select('usage', 
 
 /** 10:15 UTC on a fixed day, so the hour bucket is predictable. */
 const T0 = Date.UTC(2026, 0, 1, 10, 15);
+/** From T0 to the next hour is 45 minutes; this is the rest of it. */
+const FIFTEEN_MINUTES = 15 * 60_000;
 
 describe('usage', () => {
   beforeEach(async () => {
@@ -183,17 +185,59 @@ describe('usage', () => {
     assert.deepEqual(read, [keyHash('key-a'), keyHash('key-b')]);
   });
 
-  it('stops reading owners of keys idle this hour, and never runs two rounds at once', async () => {
+  it('stops reading owners of keys idle a whole hour, and never runs two rounds at once', async () => {
     let reads = 0;
     usage.setOwnerResolver(async () => (reads++, 'user-1'), 60_000);
     usage.billTo('key-idle', 'user-1');
-    mock.timers.tick(60_000);
+    mock.timers.tick(MS_PER_HOUR);
     await Promise.all([usage.refreshOwners(), usage.refreshOwners()]);
     usage.record('key-idle', 'agent_steps', 1);
     await usage.drain();
     assert.equal(reads, 0);
     const [person] = await getConnection().select('usage', { api_key: usage.personRow('user-1') });
     assert.equal(person, undefined, 'an owner dropped while idle is learned again at admission');
+  });
+
+  it('keeps billing the owner of an agent run that carries on past the hour without a new admission', async () => {
+    usage.setOwnerResolver(async () => 'user-1', 60_000);
+    usage.billTo('key-a', 'user-1');
+    usage.record('key-a', 'agent_steps', 1);
+    mock.timers.tick(MS_PER_HOUR - FIFTEEN_MINUTES); // 10:15 to 11:00, an hour boundary but not an idle hour
+    await usage.refreshOwners();
+    usage.record('key-a', 'agent_steps', 1);
+    await usage.drain();
+    const rows = await getConnection().select('usage', { api_key: usage.personRow('user-1') });
+    assert.equal(
+      rows.reduce((sum, r) => sum + r.agent_steps, 0),
+      2,
+    );
+  });
+
+  it('keeps an owner just admitted, before its key records anything', async () => {
+    usage.setOwnerResolver(async () => 'user-1', 60_000);
+    usage.billTo('key-a', 'user-1');
+    mock.timers.tick(MS_PER_HOUR - FIFTEEN_MINUTES);
+    await usage.refreshOwners();
+    usage.record('key-a', 'agent_steps', 1);
+    await usage.drain();
+    const [person] = await getConnection().select('usage', { api_key: usage.personRow('user-1') });
+    assert.equal(person?.agent_steps, 1);
+  });
+
+  it('counts each billed step as use, so a run longer than an hour keeps its owner', async () => {
+    usage.setOwnerResolver(async () => 'user-1', 60_000);
+    usage.billTo('key-a', 'user-1');
+    mock.timers.tick(50 * 60_000);
+    usage.record('key-a', 'agent_steps', 1);
+    mock.timers.tick(20 * 60_000); // 70 minutes after admission, 20 after the last step
+    await usage.refreshOwners();
+    usage.record('key-a', 'agent_steps', 1);
+    await usage.drain();
+    const rows = await getConnection().select('usage', { api_key: usage.personRow('user-1') });
+    assert.equal(
+      rows.reduce((sum, r) => sum + r.agent_steps, 0),
+      2,
+    );
   });
 
   it('keeps billing the owner of a cloud browser left open across the hour', async () => {

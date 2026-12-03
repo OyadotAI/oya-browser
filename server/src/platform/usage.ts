@@ -46,6 +46,8 @@ interface Owner {
   digest: string;
   /** When the owner was learned, in ms. */
   at: number;
+  /** When the key last spent anything, or was admitted, in ms: an owner idle a whole hour is dropped. */
+  used: number;
 }
 
 /**
@@ -69,7 +71,8 @@ export const personRow = (userId: string) => `u:${userId}`;
 
 /** Books this key's billed counters to `userId` from now on, so their plan sees them whichever key spent them. */
 export function billTo(apiKey, userId) {
-  if (apiKey && userId) owners.set(fingerprint(apiKey), { userId, digest: keyHash(apiKey), at: Date.now() });
+  const now = Date.now();
+  if (apiKey && userId) owners.set(fingerprint(apiKey), { userId, digest: keyHash(apiKey), at: now, used: now });
 }
 
 /** Installs how owners are read again, and after how long, from the composition root. */
@@ -106,19 +109,25 @@ let refreshing: Promise<void> | null = null;
 let again: Promise<void> | null = null;
 
 /**
- * One round: owners of keys idle this hour, with no browser open, are dropped
+ * One round: owners of keys idle a whole hour, with no browser open, are dropped
  * (admission learns them again), and the active ones that are due are read a few at a time, so the
  * round never takes the whole pool from requests.
  */
 async function refreshDue() {
   if (!resolveOwner) return;
   const now = Date.now();
-  // A key with a browser still open is not idle: its next settle books seconds that need the owner.
-  for (const id of owners.keys()) if (buckets.get(id)?.hour !== hourOf() && !live.get(id)?.size) owners.delete(id);
+  for (const [id, owner] of owners) if (idle(id, owner, now)) owners.delete(id);
   const due = [...owners].filter(([, owner]) => now - owner.at >= ownerTtl);
   for (let i = 0; i < due.length; i += OWNER_REFRESH_BATCH)
     await Promise.all(due.slice(i, i + OWNER_REFRESH_BATCH).map(([id, owner]) => refreshOwner(id, owner)));
 }
+
+/**
+ * Whether a key's owner can be dropped. Not while it has a browser open (its next
+ * settle books seconds), and not within an hour of its last use: an agent run
+ * admitted once keeps recording steps, and every one of them must reach the owner.
+ */
+const idle = (id: string, owner: Owner, now: number) => now - owner.used >= MS_PER_HOUR && !live.get(id)?.size;
 
 /** Reads one key's owner again: a new owner replaces it, no owner drops it, a failed read leaves it. */
 async function refreshOwner(id: string, owner: Owner) {
@@ -158,8 +167,9 @@ function recordId(id, field, n) {
   if (!id || !FIELDS.includes(field) || !Number.isFinite(n)) return;
   bucket(id).counters[field] += n;
   dirty = true;
-  const owner = owners.get(id)?.userId;
-  if (owner && BILLED.includes(field)) bucket(personRow(owner)).counters[field] += n;
+  const owner = owners.get(id);
+  if (owner) owner.used = Date.now();
+  if (owner && BILLED.includes(field)) bucket(personRow(owner.userId)).counters[field] += n;
 }
 
 /** Add to a counter for this key's current hour. */
