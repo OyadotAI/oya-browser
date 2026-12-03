@@ -187,6 +187,26 @@ describe('ProjectSwitcher', () => {
       expect(calls(spy)).toContain('DELETE /auth/projects/mine/transfer');
     });
 
+    it('offer and cancel succeed when the list refresh after them fails', async () => {
+      const offer = { code: 'xfer_abc', expiresAt: EXPIRES, connected: [] };
+      const pending = [{ ...PROJECTS[0], pendingTransfer: { expiresAt: EXPIRES } }, PROJECTS[1]];
+      const { routes } = await setup({
+        'GET /auth/projects': [200, pending],
+        'POST /auth/projects/mine/transfer': [200, offer],
+        'DELETE /auth/projects/mine/transfer': [200, { ok: true }],
+      });
+      routes['GET /auth/projects'] = [500, { error: 'down' }];
+      await userEvent.click(screen.getByRole('button', { name: 'Options for Checkout' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Cancel transfer' }));
+      await waitFor(() => expect(toast).toHaveBeenCalledWith('Transfer cancelled', 'success'));
+      await userEvent.click(screen.getByRole('button', { name: 'Transfer Checkout' }));
+      await userEvent.click(screen.getByRole('button', { name: 'Create transfer code' }));
+      expect(((await screen.findByRole('textbox', { name: 'Transfer code' })) as HTMLInputElement).value).toBe(
+        'xfer_abc',
+      );
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
     it('a transfer code is reviewed, read from the top, then taken over and opened', async () => {
       const { setApiKey } = await setup({
         'POST /auth/projects/transfer/preview': [200, PREVIEW],

@@ -4,13 +4,12 @@
  * control transaction: the recipient becomes the owner, the old owner stays as
  * an administrator member, and credentials that acted as the old owner or as the
  * recipient's member are revoked. Billing follows afterwards (the stored key's
- * owner, then every replica's caches); a crash in between leaves a marker that
- * maintenance repairs. The API key itself does not change (both sides are told).
+ * owner, then every replica's caches, in transfer-settle.ts); a crash in between
+ * leaves a marker that maintenance repairs. The API key itself does not change (both sides are told).
  */
 import { randomBytes } from 'node:crypto';
 import { control, hash, fault, isConnector } from '../service.ts';
-import { getProfile, projectKeyOwner, reassignProjectKey } from '../../auth/service.ts';
-import { audit } from '../../../platform/audit.ts';
+import { getProfile, projectKeyOwner } from '../../auth/service.ts';
 import { notFound } from '../../../platform/errors.ts';
 import { Status } from '../../../platform/http-status.ts';
 import {
@@ -20,6 +19,10 @@ import {
   TRANSFER_CODE_PREFIX,
   TRANSFER_TTL_S,
 } from './constants.ts';
+import { committed, newMarker } from './transfer-settle.ts';
+
+// Moved to transfer-settle.ts; kept here so maintenance's import still resolves.
+export { repairTransfers } from './transfer-settle.ts';
 
 /** The control-store kind an offer is kept under, by its code's hash. */
 const KIND = 'project_transfer';
@@ -155,7 +158,7 @@ export async function acceptTransfer(deps: TransferDeps, userId: string, code: u
   await keyFollows(offer.project, offer.from);
   const email = (await getProfile(userId))?.email ?? null;
   const p = await control().store.transact((tx) => takeOver(tx, String(code).trim(), userId, email));
-  await settle(p.id, offer.from, userId, { ownerChanged: deps.ownerChanged });
+  await committed(p.id, p.transferPending, deps.ownerChanged);
   return { project: p.id, name: p.name };
 }
 
@@ -175,20 +178,20 @@ async function takeOver(tx, code: string, userId: string, email: string | null) 
  * no desktop connected, any pending code spent, the new owner set and marked,
  * members swapped, the old roles' credentials revoked. One core, so the two cannot drift.
  */
-async function transferProject(tx, p, from: string, to: string, toEmail: string | null, by = 'owner') {
+async function transferProject(tx, p, from: string, to: string, toEmail: string | null, admin: string | null = null) {
   await refuseDesktop(tx, p.id);
-  await hand(tx, p, to);
+  await hand(tx, p, from, to, admin ?? 'owner');
   await swapMembers(tx, p.id, from, to, toEmail);
   await revokeForTransfer(tx, p.id, to);
-  tx.emit(p.id, 'project.transferred', null, { from, to, by });
+  tx.emit(p.id, 'project.transferred', null, { from, to, by: admin ? 'oya_admin' : 'owner' });
   return p;
 }
 
-/** Spends any pending code and makes `userId` the owner, marking the project until billing has followed (see settle). */
-async function hand(tx, p, userId: string) {
+/** Spends any pending code and makes `to` the owner, marking the project until billing has followed (see settle). */
+async function hand(tx, p, from: string, to: string, by: string) {
   if (p.pendingTransfer) await tx.delete(KIND, p.pendingTransfer.id);
   delete p.pendingTransfer;
-  Object.assign(p, { ownerUser: userId, transferPending: { to: userId } });
+  Object.assign(p, { ownerUser: to, transferPending: newMarker(to, from, by) });
 }
 
 /** The account an admin hands a project to. */
@@ -210,13 +213,13 @@ export async function forceTransfer(ownerChanged: TransferDeps['ownerChanged'], 
   if (to.id === from) throw fault('transfer_to_self', 'That account already owns this project.', Status.BAD_REQUEST);
   await keyFollows(id, from);
   const p = await control().store.transact((tx) => forceInTx(tx, move));
-  await settle(p.id, from, to.id, { ownerChanged, actor });
+  await committed(p.id, p.transferPending, ownerChanged, actor);
   return { project: p.id, name: p.name };
 }
 
 /** The admin's transaction: the project still owned by the `from` the admin saw, then the shared core. */
-async function forceInTx(tx, { id, from, to }: Move) {
-  return transferProject(tx, await ownedProject(tx, from, id), from, to.id, to.email, 'oya_admin');
+async function forceInTx(tx, { id, from, to, actor }: Move) {
+  return transferProject(tx, await ownedProject(tx, from, id), from, to.id, to.email, actor);
 }
 
 /** What an admin's transfer moves, from whom, to whom, and who did it. */
@@ -254,66 +257,3 @@ async function revokeForTransfer(tx, project: string, to: string) {
 /** Whether a credential stops at a transfer: the recipient's as a member, or one held by no member that a connector or share link uses. */
 const revokedByTransfer = (c, to: string) =>
   c.memberUser === to || (!c.memberUser && (isConnector(c) || !!c.sessionId));
-
-/**
- * After the transaction (steps 10–12): the stored key follows the new owner, caches
- * drop the old one, and the marker is cleared. Best effort: what fails here is
- * repaired by maintenance while the marker stands, so the accept still succeeds.
- */
-async function settle(project: string, from: string | null, to: string, how: Settling = {}) {
-  try {
-    await follow(project, to, how.ownerChanged);
-    const actorUser = how.actor ?? to;
-    audit({ action: 'project.transfer', actorUser, targetType: 'project', targetId: project, meta: { from, to } });
-  } catch (e) {
-    console.error(`[transfer] ${project} has its new owner; billing catches up at the next maintenance:`, e.message);
-  }
-}
-
-/** How a settle runs: the broadcast to use (none from maintenance), and who acted (the new owner unless an admin). */
-interface Settling {
-  /** Drops every replica's cached owner. */
-  ownerChanged?: (id: string) => Promise<void>;
-  /** Who the audit names as having moved it. */
-  actor?: string;
-}
-
-/** Steps 10–12, in order: the stored key, every replica's caches, then the marker. */
-async function follow(project: string, to: string, ownerChanged?: (id: string) => Promise<void>) {
-  // No row moved means the key was deleted meanwhile: keep the marker, so it is logged until someone looks.
-  if (!(await reassignProjectKey(project, to))) throw new Error('no stored key opens this project any more');
-  await ownerChanged?.(project);
-  await clearMarker(project, to);
-}
-
-/** Clears the marker only if the project still belongs to `to`: a later transfer keeps its own. */
-async function clearMarker(project: string, to: string) {
-  await control().store.transact(async (tx) => {
-    const p = await tx.get('project', project);
-    if (p?.ownerUser === to && p.transferPending?.to === to) delete p.transferPending;
-  });
-}
-
-/** A project as maintenance lists it, with the fields a repair reads. */
-interface Marked {
-  /** The project's id. */
-  id: string;
-  /** Its owner now. */
-  ownerUser?: string;
-  /** Set while billing has not followed a transfer yet. */
-  transferPending?: unknown;
-  /** Set once the project is deleted; its erasure is not a transfer's to repair. */
-  deletedAt?: number;
-}
-
-/** Maintenance: finishes every transfer a crash left half done, from the projects it already listed. */
-export async function repairTransfers(projects: Marked[]) {
-  for (const p of projects.filter((x) => x.transferPending && x.ownerUser && !x.deletedAt)) await repairOne(p);
-}
-
-/** Repairs one project; one with no stored key left has nothing to bill, so its marker is cleared once, with a warning. */
-async function repairOne(p: Marked) {
-  if (await projectKeyOwner(p.id)) return settle(p.id, null, p.ownerUser as string);
-  console.warn(`[transfer] ${p.id} has no stored key any more; nothing to move`);
-  await clearMarker(p.id, p.ownerUser as string);
-}

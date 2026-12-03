@@ -49,13 +49,15 @@ export async function offerTransfer(c: PickerContext) {
   const ask = projectRequest<TransferOffer>(c.session.token!, target.id, 'POST', {}, '/transfer');
   const offer = await told(ask, OFFER_COPY);
   c.patch({ offer, form: 'offer', copied: false });
-  await loadProjects(c.session);
+  // The code exists and is on screen: a failed list refresh must not hide it behind an error.
+  await loadProjects(c.session).catch(() => {});
 }
 
 /** Cancels the target's pending code and returns to its options. */
 export async function cancelTransfer(c: PickerContext, target: Project) {
   await projectRequest(c.session.token!, target.id, 'DELETE', undefined, '/transfer');
-  await loadProjects(c.session);
+  // The code is cancelled either way: a failed list refresh must not read as a failed cancel.
+  await loadProjects(c.session).catch(() => {});
   show(c, 'manage', { ...target, pendingTransfer: undefined });
   c.session.toast('Transfer cancelled', 'success');
 }

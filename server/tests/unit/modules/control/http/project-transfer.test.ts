@@ -20,6 +20,8 @@ const { generateKey } = await import('../../../../../src/modules/auth/keys.ts');
 const { projectKeyOwner } = await import('../../../../../src/modules/auth/repository.ts');
 const { getConnection } = await import('../../../../../src/platform/storage/index.ts');
 const { putRow, patchRow } = await import('../../../support/control.ts');
+const { settle } = await import('../../../../../src/modules/control/http/transfer-settle.ts');
+const { recent } = await import('../../../../../src/platform/audit.ts');
 
 /** Deps with no plans, no connected accounts, and owner changes recorded. */
 function deps(plans: Record<string, string> = {}) {
@@ -235,6 +237,61 @@ describe('repairTransfers', () => {
     update.mock.restore();
     mock.restoreAll();
     assert.deepEqual((await project()).transferPending, { to });
+  });
+});
+
+describe('settling after a race', () => {
+  it('a settle overtaken by a newer owner leaves a marker for that owner, and repair finishes it', async () => {
+    await patchRow(control(), 'project', id, { ownerUser: 'third' });
+    await settle(id, { id: 'stale', to, from, by: 'owner' });
+    assert.equal(await projectKeyOwner(id), to, 'the late settle moved the key to who it knew');
+    assert.equal((await project()).transferPending.to, 'third');
+    await transfer.repairTransfers([await project()]);
+    assert.equal(await projectKeyOwner(id), 'third');
+    assert.equal((await project()).transferPending, undefined);
+  });
+
+  it('a late settle never clears a newer transfer’s marker to the same owner', async () => {
+    await patchRow(control(), 'project', id, { ownerUser: to, transferPending: { id: 'newer', to } });
+    assert.equal(await settle(id, { id: 'older', to }), false);
+    assert.equal((await project()).transferPending.id, 'newer');
+  });
+
+  it('repair skips a project whose marker cleared since it was listed', async () => {
+    await patchRow(control(), 'project', id, { ownerUser: to, transferPending: { id: 'm', to } });
+    const listed = await project();
+    await patchRow(control(), 'project', id, { transferPending: undefined });
+    const { d, changed } = deps();
+    await transfer.repairTransfers([listed], d.ownerChanged);
+    assert.equal(await projectKeyOwner(id), from);
+    assert.deepEqual(changed, []);
+  });
+
+  it('repair broadcasts the owner change and audits project.transfer.repaired, not project.transfer', async () => {
+    const before = recent({ action: 'project.transfer' }).length;
+    await patchRow(control(), 'project', id, { ownerUser: to, transferPending: { id: 'm', to, from, by: 'admin-1' } });
+    const { d, changed } = deps();
+    await transfer.repairTransfers([await project()], d.ownerChanged);
+    assert.deepEqual(changed, [id]);
+    const [row] = recent({ action: 'project.transfer.repaired' }).filter((r) => r.target_id === id);
+    assert.deepEqual(row.meta, { from, to, by: 'admin-1' });
+    assert.equal(recent({ action: 'project.transfer' }).length, before);
+  });
+
+  it('two replicas repairing the same project audit the repair once', async () => {
+    await patchRow(control(), 'project', id, { ownerUser: to, transferPending: { id: 'm', to, from, by: 'owner' } });
+    const listed = [await project()];
+    await Promise.all([transfer.repairTransfers(listed), transfer.repairTransfers(listed)]);
+    assert.equal(recent({ action: 'project.transfer.repaired' }).filter((r) => r.target_id === id).length, 1);
+    assert.equal(await projectKeyOwner(id), to);
+  });
+
+  it('a transfer is audited once, when it commits', async () => {
+    const { code } = await transfer.offerTransfer(deps().d, from, id);
+    await transfer.acceptTransfer(deps().d, to, code);
+    const rows = recent({ action: 'project.transfer' }).filter((r) => r.target_id === id);
+    assert.equal(rows.length, 1);
+    assert.deepEqual(rows[0].meta, { from, to });
   });
 });
 
