@@ -37,6 +37,7 @@ export const PROJECT_KINDS = [
   'webhook',
   'delivery',
   'invite',
+  'project_transfer',
   'ticket',
   'hold',
   'attachment',

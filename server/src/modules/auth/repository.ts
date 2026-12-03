@@ -16,6 +16,19 @@ export async function findKey(digest: string) {
   return (await getConnection().select(KEYS, { key_hash: digest }))[0] ?? null;
 }
 
+/** Who owns the stored key that opens `project`, or null when no stored key does (revoked, or an env key). */
+export async function projectKeyOwner(project: string): Promise<string | null> {
+  return (await getConnection().select(KEYS, { project }))[0]?.user_id ?? null;
+}
+
+/**
+ * Moves the stored key that opens `project` to `userId`, after the project changed
+ * hands: billing reads a key's owner from here. Answers how many rows moved.
+ */
+export async function reassignProjectKey(project: string, userId: string) {
+  return getConnection().update(KEYS, { project }, { user_id: userId });
+}
+
 /** Every stored key's digest and expiry (null is never), never the key. */
 export async function storedKeys() {
   return (await getConnection().select(KEYS)).map(({ key_hash, expires_at }) => ({ key_hash, expires_at }));

@@ -15,6 +15,9 @@ import {
   libpqSslModes,
   pgConnectionString,
   verifyFull,
+  listen,
+  signal,
+  OWNER_CHANNEL,
 } from '../../../../src/platform/storage/postgres.ts';
 
 afterEach(async () => {
@@ -277,5 +280,35 @@ describe('one pool per database', () => {
     assert.equal(ended.mock.callCount(), 0, 'keel had no pool open, and main stays open');
     await main.select('usage');
     assert.deepEqual(seen, ['postgres://h/main', 'postgres://h/main']);
+  });
+});
+
+describe('owner-change channel', () => {
+  it('listens on its channel and hands on only a project id, ignoring anything else', async () => {
+    const clients: pg.Client[] = [];
+    const queries: string[] = [];
+    mock.method(pg.Client.prototype, 'connect', async function (this: pg.Client) {
+      clients.push(this);
+    });
+    mock.method(pg.Client.prototype, 'query', async (sql: string) => (queries.push(sql), { rows: [] }));
+    const got: string[] = [];
+    await listen(
+      'postgres://unused/db',
+      OWNER_CHANNEL,
+      (id) => got.push(id),
+      () => {},
+    );
+    const project = `prj_${'a'.repeat(24)}`;
+    clients[0].emit('notification', { channel: 'oya_owner_changed', payload: project });
+    clients[0].emit('notification', { channel: 'oya_owner_changed', payload: 'prj_x; drop' });
+    clients[0].emit('notification', { channel: 'oya_assistant_delivery', payload: project });
+    assert.deepEqual(queries, ['LISTEN oya_owner_changed']);
+    assert.deepEqual(got, [project]);
+  });
+
+  it('signals with the channel and payload as parameters', async () => {
+    const calls = stubQuery();
+    await signal('postgres://unused/db', OWNER_CHANNEL, 'prj_1');
+    assert.deepEqual(calls.at(-1), { sql: 'SELECT pg_notify($1, $2)', params: ['oya_owner_changed', 'prj_1'] });
   });
 });

@@ -14,6 +14,10 @@ const cloud = await import('../../../../src/modules/routines/cloud.ts');
 const { registry } = await import('../../../../src/modules/browsers/registry.ts');
 const { control } = await import('../../../../src/modules/control/service.ts');
 const { getConnection } = await import('../../../../src/platform/storage/index.ts');
+const { container } = await import('../../../../src/app/container.ts');
+const { ownerUnavailable } = await import('../../../../src/modules/auth/api-keys.ts');
+const { ROUTINE_ADMIT_ATTEMPTS, ROUTINE_ADMIT_RETRY_MS } =
+  await import('../../../../src/modules/routines/constants.ts');
 
 const KEY = 'cloud-routines-key';
 const MINUTE = 60_000;
@@ -180,6 +184,51 @@ describe('cloud routines', () => {
     assert.equal(run.status, 'failed');
     assert.match(run.result, /profile .* no longer exists/);
     assert.equal(launch.mock.callCount(), 0);
+  });
+
+  describe('admitting the run’s browser', () => {
+    /** Runs `admit` to its end, ticking fake time past every retry wait. */
+    async function admitWithTicks() {
+      mock.timers.enable({ apis: ['setTimeout'] });
+      const settled = cloud.steps.admit(KEY).then(
+        () => null,
+        (err) => err,
+      );
+      for (let i = 0; i < ROUTINE_ADMIT_ATTEMPTS; i++) {
+        await new Promise((r) => setImmediate(r));
+        mock.timers.tick(ROUTINE_ADMIT_RETRY_MS);
+      }
+      const result = await settled;
+      mock.timers.reset();
+      return result;
+    }
+
+    it('retries when the owner could not be read, then admits once it can', async () => {
+      let calls = 0;
+      const admitCloud = mock.method(container.billing.entitlements, 'admitCloud', async () => {
+        if (++calls < ROUTINE_ADMIT_ATTEMPTS) throw ownerUnavailable();
+      });
+      assert.equal(await admitWithTicks(), null);
+      assert.equal(admitCloud.mock.callCount(), ROUTINE_ADMIT_ATTEMPTS);
+    });
+
+    it('gives up after the last attempt, saying the run tries again at its next time', async () => {
+      const admitCloud = mock.method(container.billing.entitlements, 'admitCloud', async () => {
+        throw ownerUnavailable();
+      });
+      const err = await admitWithTicks();
+      assert.match(err.message, /try again at its next scheduled time/);
+      assert.equal(admitCloud.mock.callCount(), ROUTINE_ADMIT_ATTEMPTS);
+    });
+
+    it('does not retry a plan refusal', async () => {
+      const refusal = Object.assign(new Error('plan'), { status: 402, code: 'plan_limit' });
+      const admitCloud = mock.method(container.billing.entitlements, 'admitCloud', async () => {
+        throw refusal;
+      });
+      assert.equal(await admitWithTicks(), refusal);
+      assert.equal(admitCloud.mock.callCount(), 1);
+    });
   });
 
   describe('run now', () => {

@@ -37,6 +37,10 @@ export const ROUTINE_UNIT_MS: Record<string, number> = { minutes: 60_000, hours:
 export const ROUTINE_CLOUD_TICK_MS = 60_000;
 /** How long a cloud routine's browser has to start and connect before the run fails. */
 export const ROUTINE_CLOUD_READY_MS = 180_000;
+/** How many times a run tries to admit its browser when the project's owner could not be read. */
+export const ROUTINE_ADMIT_ATTEMPTS = 3;
+/** How long a run waits between those attempts. */
+export const ROUTINE_ADMIT_RETRY_MS = 10_000;
 /** How often the runner checks whether that browser has connected. */
 export const ROUTINE_CLOUD_POLL_MS = 3_000;
 /** How long a cloud routine's playbook may play before its run is given up as failed. */

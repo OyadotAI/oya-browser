@@ -279,3 +279,14 @@ describe('key settings', () => {
     assert.notEqual(keyConfig.get('another-key').chat_model, 'mine');
   });
 });
+
+describe('connectedAccounts', () => {
+  it('names the outside accounts a key has connected, and never their values', async () => {
+    const key = 'config-connected-key';
+    assert.deepEqual(keyConfig.connectedAccounts(key), []);
+    await keyConfig.set(key, { openai_api_key: 'sk-secret-value', captcha_api_key: 'cap-secret', chat_model: 'x' });
+    const names = keyConfig.connectedAccounts(key);
+    assert.deepEqual(names, ['OpenAI', 'Captcha solver']);
+    assert.equal(JSON.stringify(names).includes('secret'), false);
+  });
+});

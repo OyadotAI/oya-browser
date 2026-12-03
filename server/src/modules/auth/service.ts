@@ -12,6 +12,7 @@
  * accounts.ts and middleware.ts.
  */
 
+export { OWNER_CACHE_TTL_MS } from './constants.ts';
 export { keyDigest, knownKeys, authReady, validateApiKey, isFleetToken, agentKeyUnclaimed } from './keys.ts';
 export {
   getKeyOwner,
@@ -21,6 +22,10 @@ export {
   keyExpiry,
   registerAgentKey,
   isUnclaimedAgentKey,
+  isOwnerUnavailable,
+  ownerOfDigest,
+  forgetOwner,
+  expireOwners,
   listApiKeys,
   deleteApiKey,
   onKeyRevoked,
@@ -39,8 +44,8 @@ export {
   updateProfile,
 } from './accounts.ts';
 export { verifyCaptcha } from './captcha.ts';
-export { ownedProjects, keysOf } from './repository.ts';
+export { ownedProjects, keysOf, projectKeyOwner, reassignProjectKey } from './repository.ts';
 export { mintImpersonation, impersonatedUser } from './impersonate.ts';
-export { isAdmin, adminEmails, adminMfaRequired } from './admins.ts';
+export { isAdmin, adminEmails, adminMfaRequired, warnIfNoAdmins } from './admins.ts';
 export { MFA_AAL } from './constants.ts';
 export { userAuthMiddleware, authenticateToken, authMiddleware, isShare, shareReaches } from './middleware.ts';

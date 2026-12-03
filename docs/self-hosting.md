@@ -236,6 +236,7 @@ Everything is optional except the secrets you want to survive a restart.
 | `OYA_PROFILE_SECRET` | Key for encrypting cookies, tokens and TOTP seeds at rest (AES-256-GCM). Left unset, the server generates one into the data volume, so keep that volume, or every stored credential becomes unreadable. |
 | `API_KEYS` | Comma-separated tenant keys. The whole control plane works with nothing but these. |
 | `OYA_OPERATOR_TOKEN` | Bearer token for `/metrics`, fleet drain and host config. |
+| `OYA_ADMIN_EMAILS` | Comma-separated, confirmed email addresses that may open the admin page and use "Login as". Unset means this server has no admins. |
 | `OYA_STORAGE` | `sqlite` (default), `postgres` or `file`: where every table is kept. See [Databases](#databases). |
 | `DATABASE_URL` | The Postgres connection string, for `OYA_STORAGE=postgres`. |
 | `SUPABASE_URL` / `SUPABASE_SERVICE_KEY` | Email, Google and GitHub sign-in through Supabase Auth. Sign-in only, and it needs `OYA_STORAGE=postgres` with `DATABASE_URL` at the project's Postgres. |

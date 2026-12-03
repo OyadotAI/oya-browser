@@ -9,9 +9,11 @@ import { close, show } from './actions';
 import KeyPanel from './key-panel';
 import { onPickerKeyDown } from './keyboard';
 import ManagePanel from './manage-panel';
+import OfferPanel from './offer-panel';
+import ReviewPanel from './review-panel';
 import ProjectForm from './project-form';
 import ProjectList from './project-list';
-import type { PanelProps, SubmitForm } from './types';
+import type { Form, PanelProps, SubmitForm } from './types';
 import { titleOf } from './view';
 
 /** The heading row: back (inside a panel), title, project count (on the list), close. */
@@ -62,6 +64,9 @@ function Alert({ c }: PanelProps) {
   );
 }
 
+/** The panels that are not a form. */
+const PANELS: Form[] = ['manage', 'key', 'offer', 'review'];
+
 /** The popover dialog. */
 export default function PickerPanel({ c }: PanelProps) {
   const { form, target, revealedKey, busy } = c.ui;
@@ -79,7 +84,9 @@ export default function PickerPanel({ c }: PanelProps) {
       {!form && <ProjectList c={c} />}
       {form === 'manage' && target && <ManagePanel c={c} target={target} />}
       {form === 'key' && revealedKey && <KeyPanel c={c} />}
-      {form && form !== 'manage' && form !== 'key' && <ProjectForm c={c} form={form as SubmitForm} />}
+      {form === 'offer' && <OfferPanel c={c} />}
+      {form === 'review' && <ReviewPanel c={c} />}
+      {form && !PANELS.includes(form) && <ProjectForm c={c} form={form as SubmitForm} />}
     </div>
   );
 }

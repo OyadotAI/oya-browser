@@ -6,7 +6,14 @@
  */
 import { describe, it, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import { HttpError, answerFor, invalid, notFound, setUnexpectedReporter } from '../../../src/platform/errors.ts';
+import {
+  HttpError,
+  answerFor,
+  invalid,
+  notFound,
+  sendError,
+  setUnexpectedReporter,
+} from '../../../src/platform/errors.ts';
 import { Status } from '../../../src/platform/http-status.ts';
 
 /** A request as the error handler reads it. */
@@ -61,6 +68,17 @@ describe('answerFor', () => {
       status: Status.CONFLICT,
       body: { error: 'in use', code: 'endpoint_in_use', browserId: 'b-1', retryAfter: 2 },
     });
+  });
+
+  it('sets Retry-After from an error’s retryAfter, and leaves it off otherwise', () => {
+    const sent = (err: unknown) => {
+      const headers: Record<string, string> = {};
+      const res = { set: (k: string, v: string) => (headers[k] = v), status: () => res, json: () => res };
+      sendError(res, err, req);
+      return headers;
+    };
+    assert.deepEqual(sent(new HttpError(Status.UNAVAILABLE, 'later', { retryAfter: 10 })), { 'Retry-After': '10' });
+    assert.deepEqual(sent(new HttpError(Status.CONFLICT, 'no')), {});
   });
 
   it('gives an HttpError without a code the code its status means', () => {

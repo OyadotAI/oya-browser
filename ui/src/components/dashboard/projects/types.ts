@@ -12,6 +12,50 @@ export interface Project {
   role: string;
   /** Whether the account owns it; owners get the options menu. */
   owner?: boolean;
+  /** On a project you own: the transfer code you made, while it still works. */
+  pendingTransfer?: PendingTransfer;
+  /** On a project you handed over: the new owner's email. */
+  transferredTo?: string;
+}
+
+/** A transfer code still out on a project you own. */
+export interface PendingTransfer {
+  /** When it stops working, in ms. */
+  expiresAt: number;
+}
+
+/** What accepting a transfer answers: the project now yours. */
+export interface TakenProject {
+  /** Its id. */
+  project: string;
+  /** Its name. */
+  name: string;
+}
+
+/** A transfer code just made, shown once: POST /auth/projects/:id/transfer. */
+export interface TransferOffer {
+  /** The one-time code to send the new owner. */
+  code: string;
+  /** When it stops working, in ms. */
+  expiresAt: number;
+  /** The connected accounts that go with the project, by name. */
+  connected: string[];
+}
+
+/** What the new owner reviews before taking a project over: POST /auth/projects/transfer/preview. */
+export interface TransferPreview {
+  /** The project's id. */
+  project: string;
+  /** Its name. */
+  projectName: string;
+  /** Who is handing it over. */
+  fromEmail: string | null;
+  /** The connected accounts that go with it, still billed to the sender. */
+  connected: string[];
+  /** When the code stops working, in ms. */
+  expiresAt: number;
+  /** Whether the project is on a paid plan this account must upgrade to take over. */
+  planRequired: boolean;
 }
 
 /** Key metadata; plaintext is fetched separately by an owner action. */
@@ -45,10 +89,10 @@ export interface Failure extends Error {
 }
 
 /** The panels the switcher can show besides the project list. */
-export type Form = 'new' | 'join' | 'import' | 'rename' | 'delete' | 'manage' | 'key';
+export type Form = 'new' | 'join' | 'import' | 'rename' | 'delete' | 'manage' | 'key' | 'transfer' | 'offer' | 'review';
 
 /** The panels that are a form with a submit button. */
-export type SubmitForm = Exclude<Form, 'manage' | 'key'>;
+export type SubmitForm = Exclude<Form, 'manage' | 'key' | 'offer' | 'review'>;
 
 /** Everything the switcher's popover shows. */
 export interface PickerState {
@@ -78,6 +122,10 @@ export interface PickerState {
   pending: string | null;
   /** Whether a request is in flight. */
   busy: boolean;
+  /** A transfer code just made, shown once. */
+  offer: TransferOffer | null;
+  /** The project a transfer code would hand over, under review. */
+  preview: TransferPreview | null;
 }
 
 /** Shows a message in the dashboard's toast. */

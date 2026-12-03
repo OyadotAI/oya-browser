@@ -12,7 +12,8 @@ import { tokenWithAal } from '../../support/mfa.ts';
 import { Status } from '../../../../src/platform/http-status.ts';
 
 ownDataDir('oya-control-membership-');
-const { projectAccountRouter, AUTO_NAME } = await import('../../../../src/modules/control/membership.ts');
+const { projectAccountRouter, transferRoutes, AUTO_NAME } =
+  await import('../../../../src/modules/control/membership.ts');
 const { callRoute } = await import('../../support/agent.ts');
 const { sessionUsers } = await import('../../../../src/modules/auth/middleware.ts');
 const { DEFAULT_CONSOLE_ACCESS_PER_MIN } = await import('../../../../src/platform/constants.ts');
@@ -56,5 +57,33 @@ describe('POST /auth/projects/:id/access', () => {
     const refused = await access('prj_looping');
     assert.equal(refused.status, Status.TOO_MANY_REQUESTS);
     assert.notEqual((await access('prj_other')).status, Status.TOO_MANY_REQUESTS);
+  });
+});
+
+describe('transfer routes', () => {
+  const real = { ...sessionUsers };
+  after(() => Object.assign(sessionUsers, real));
+  const deps = { planOf: async () => null, connected: () => [], ownerChanged: async () => {} };
+  /** Calls the transfer routes signed in as a person who owns nothing, optionally through "Login as". */
+  async function call(method: string, url: string, impersonatedBy?: string) {
+    Object.assign(sessionUsers, {
+      configured: () => true,
+      getUser: async () => ({ data: { user: { id: 'u-transfer', email: 'u@example.com', factors: [] } }, error: null }),
+    });
+    const extra = impersonatedBy ? { impersonatedBy } : {};
+    const res = await callRoute(transferRoutes(deps), { method, url, key: tokenWithAal('aal1'), body: {}, extra });
+    return [res.status, res.body?.code];
+  }
+
+  it('answers 404 for a project the caller does not own, and for a code that is not a transfer code', async () => {
+    assert.deepEqual(await call('POST', '/prj_x/transfer'), [404, 'not_found']);
+    assert.deepEqual(await call('DELETE', '/prj_x/transfer'), [404, 'not_found']);
+    assert.deepEqual(await call('POST', '/transfer/preview'), [404, 'invalid_transfer']);
+    assert.deepEqual(await call('POST', '/transfer/accept'), [404, 'invalid_transfer']);
+  });
+
+  it('refuses to offer or accept through an operator’s "Login as"', async () => {
+    assert.deepEqual(await call('POST', '/prj_x/transfer', 'admin-1'), [403, 'impersonated']);
+    assert.deepEqual(await call('POST', '/transfer/accept', 'admin-1'), [403, 'impersonated']);
   });
 });

@@ -8,17 +8,27 @@
  */
 import { Router } from 'express';
 import { authMiddleware } from './middleware.ts';
-import { getKeyOwner } from './api-keys.ts';
+import { getKeyOwner, isOwnerUnavailable } from './api-keys.ts';
 import { findProfile } from './repository.ts';
 import { control } from '../control/service.ts';
 
 /** The caller's plan by user id, or null on a server without plans. */
 export type PlanOf = (userId: string) => Promise<string | null>;
 
-/** The user a principal acts for: a member credential's member, a key's owner, or null. */
+/**
+ * The user a principal acts for: a member credential's member, a key's owner, or
+ * null. An owner that cannot be read just now names no one, as before: whoami
+ * only describes the caller and admits nothing, so it need not fail.
+ */
 async function accountOf(principal): Promise<string | null> {
   if (principal.credentialId) return principal.memberUser || null;
-  return getKeyOwner(principal.key);
+  return getKeyOwner(principal.key).catch(noOwnerWhenUnavailable);
+}
+
+/** Answers "no owner" for an owner lookup that could not reach storage; anything else is rethrown. */
+function noOwnerWhenUnavailable(err: unknown): null {
+  if (isOwnerUnavailable(err)) return null;
+  throw err;
 }
 
 /** The answer for one principal: its account (when it has one), its project and its role. */

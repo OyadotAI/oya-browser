@@ -4,7 +4,7 @@
  * minted with projects, and a user lists and deletes only their own keys;
  * deleting one ends its live browser sockets and gateway sessions.
  */
-import { describe, it, mock } from 'node:test';
+import { describe, it, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { Status } from '../../../../src/platform/http-status.ts';
 import { ownDataDir } from '../../support/data-dir.ts';
@@ -16,6 +16,8 @@ process.env.API_KEYS = [process.env.API_KEYS, ENV_KEY].filter(Boolean).join(',')
 const apiKeys = await import('../../../../src/modules/auth/api-keys.ts');
 const keys = await import('../../../../src/modules/auth/keys.ts');
 const { findKey } = await import('../../../../src/modules/auth/repository.ts');
+const { getConnection } = await import('../../../../src/platform/storage/index.ts');
+const { OWNER_CACHE_TTL_MS, OWNER_RETRY_AFTER_S } = await import('../../../../src/modules/auth/constants.ts');
 const { control, projectId } = await import('../../../../src/modules/control/service.ts');
 const { registry } = await import('../../../../src/modules/browsers/registry.ts');
 const { sessions } = await import('../../../../src/modules/gateway/service.ts');
@@ -30,6 +32,126 @@ describe('getKeyOwner', () => {
   it('finds no owner for a missing or unknown key', async () => {
     assert.equal(await apiKeys.getKeyOwner(''), null);
     assert.equal(await apiKeys.getKeyOwner(keys.generateKey()), null);
+  });
+
+  it('answers 503 owner_unavailable, never "no owner", when storage cannot be read', async () => {
+    const select = mock.method(getConnection(), 'select', async () => {
+      throw new Error('pool exhausted');
+    });
+    const unavailable = { status: Status.UNAVAILABLE, code: 'owner_unavailable', retryAfter: OWNER_RETRY_AFTER_S };
+    await assert.rejects(apiKeys.getKeyOwner(keys.generateKey()), unavailable);
+    await assert.rejects(apiKeys.isUnclaimedAgentKey(keys.generateKey()), unavailable);
+    select.mock.restore();
+  });
+
+  describe('cached owners', () => {
+    /** Moves a stored key to `userId`, as a transfer does, behind the cache's back. */
+    const moveKey = (key: string, userId: string) =>
+      getConnection().update('api_keys', { key_hash: keys.keyDigest(key) }, { user_id: userId });
+    /** Makes every read of api_keys fail until restored. */
+    const breakStorage = () =>
+      mock.method(getConnection(), 'select', async () => {
+        throw new Error('pool exhausted');
+      });
+
+    afterEach(() => mock.timers.reset());
+
+    it('reads the owner again once the cached one is older than the TTL', async () => {
+      mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const key = keys.generateKey();
+      await apiKeys.registerApiKey(key, 'user-old', 'ttl');
+      await moveKey(key, 'user-new');
+      assert.equal(await apiKeys.getKeyOwner(key), 'user-old', 'fresh entries are served from cache');
+      mock.timers.tick(OWNER_CACHE_TTL_MS);
+      assert.equal(await apiKeys.getKeyOwner(key), 'user-new');
+    });
+
+    it('serves the expired owner while storage cannot be read, and 503s with none cached', async () => {
+      mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const key = keys.generateKey();
+      await apiKeys.registerApiKey(key, 'user-stale', 'stale');
+      mock.timers.tick(OWNER_CACHE_TTL_MS);
+      const select = breakStorage();
+      assert.equal(await apiKeys.getKeyOwner(key), 'user-stale');
+      await assert.rejects(apiKeys.getKeyOwner(keys.generateKey()), { code: 'owner_unavailable' });
+      select.mock.restore();
+    });
+
+    it('reads storage again only after a pause while it is down, not on every request', async () => {
+      mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const key = keys.generateKey();
+      await apiKeys.registerApiKey(key, 'user-stale', 'backoff');
+      mock.timers.tick(OWNER_CACHE_TTL_MS);
+      const select = breakStorage();
+      mock.method(console, 'warn', () => {});
+      mock.method(console, 'error', () => {});
+      await apiKeys.getKeyOwner(key);
+      await apiKeys.getKeyOwner(key);
+      assert.equal(select.mock.callCount(), 1);
+      mock.timers.tick(OWNER_RETRY_AFTER_S * 1000);
+      await apiKeys.getKeyOwner(key);
+      assert.equal(select.mock.callCount(), 2);
+      mock.restoreAll();
+    });
+
+    it('drops the owner of a key deleted elsewhere, so a later outage never serves it', async () => {
+      mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const key = keys.generateKey();
+      await apiKeys.registerApiKey(key, 'user-gone', 'deleted');
+      assert.equal(await apiKeys.getKeyOwner(key), 'user-gone');
+      await getConnection().delete('api_keys', { key_hash: keys.keyDigest(key) });
+      mock.timers.tick(OWNER_CACHE_TTL_MS);
+      assert.equal(await apiKeys.getKeyOwner(key), null);
+      breakStorage();
+      await assert.rejects(apiKeys.getKeyOwner(key), { code: 'owner_unavailable' });
+      mock.restoreAll();
+    });
+
+    it('expiring every owner reads each again, and still serves it while storage is down', async () => {
+      mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const [moved, held] = [keys.generateKey(), keys.generateKey()];
+      await apiKeys.registerApiKey(moved, 'user-old', 'moved');
+      await apiKeys.registerApiKey(held, 'user-held', 'held');
+      assert.equal(await apiKeys.getKeyOwner(held), 'user-held');
+      await moveKey(moved, 'user-new');
+      apiKeys.expireOwners();
+      assert.equal(await apiKeys.getKeyOwner(moved), 'user-new');
+      apiKeys.expireOwners();
+      breakStorage();
+      mock.method(console, 'warn', () => {});
+      assert.equal(await apiKeys.getKeyOwner(held), 'user-held', 'not a 503');
+      mock.restoreAll();
+    });
+
+    it('forgets only the named project’s owner', async () => {
+      const [moved, kept] = [keys.generateKey(), keys.generateKey()];
+      await apiKeys.registerApiKey(moved, 'user-a', 'moved');
+      await apiKeys.registerApiKey(kept, 'user-a', 'kept');
+      await moveKey(moved, 'user-b');
+      await moveKey(kept, 'user-b');
+      apiKeys.forgetOwner(projectId(moved));
+      assert.deepEqual([await apiKeys.getKeyOwner(moved), await apiKeys.getKeyOwner(kept)], ['user-b', 'user-a']);
+    });
+
+    it('does not cache an answer read before the owner was forgotten', async () => {
+      const key = keys.generateKey();
+      await apiKeys.registerApiKey(key, 'user-a', 'race');
+      apiKeys.forgetOwner(projectId(key));
+      const select = mock.method(getConnection(), 'select', async () => {
+        apiKeys.forgetOwner(projectId(key)); // a transfer lands while this read is in flight
+        return [{ user_id: 'user-a' }];
+      });
+      assert.equal(await apiKeys.getKeyOwner(key), 'user-a');
+      select.mock.restore();
+      await moveKey(key, 'user-b');
+      assert.equal(await apiKeys.getKeyOwner(key), 'user-b', 'the in-flight answer was not cached');
+    });
+  });
+
+  it('tells an unavailable owner apart from any other error', () => {
+    assert.equal(apiKeys.isOwnerUnavailable(apiKeys.ownerUnavailable()), true);
+    assert.equal(apiKeys.isOwnerUnavailable(new Error('boom')), false);
+    assert.equal(apiKeys.isOwnerUnavailable(undefined), false);
   });
 });
 

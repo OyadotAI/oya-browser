@@ -16,6 +16,9 @@ const TITLES: Record<Form, (ui: PickerState) => string> = {
   delete: () => 'Delete project',
   manage: (ui) => ui.target?.name || 'Project options',
   key: () => 'Your API key',
+  transfer: () => 'Transfer project',
+  offer: () => 'Transfer code',
+  review: () => 'Take over project',
 };
 
 /** The heading and dialog label: the panel's title, or "Projects" for the list. */
@@ -29,6 +32,7 @@ const SUBMIT_LABELS: Record<SubmitForm, string> = {
   new: 'Create project',
   join: 'Join project',
   import: 'Add project',
+  transfer: 'Create transfer code',
 };
 
 /** The submit button's text; restoring overrides the import label. */
@@ -42,6 +46,10 @@ export function expiryText(expiresAt: string | null | undefined, now = Date.now(
   const day = new Date(when).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
   return `${when <= now ? 'Expired' : 'Expires'} ${day}`;
 }
+
+/** A day for people, such as "5 Jan 2027", from a time in ms. */
+export const dayText = (ms: number) =>
+  new Date(ms).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
 /** What the switcher button says: the open project, or a prompt to pick one. */
 export const triggerLabel = (c: PickerContext, apiKey: string) =>

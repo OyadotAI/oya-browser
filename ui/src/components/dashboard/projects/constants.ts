@@ -71,7 +71,14 @@ export const INITIAL_PICKER: PickerState = {
   copied: false,
   pending: null,
   busy: false,
+  offer: null,
+  preview: null,
 };
+
+/** What every transfer code starts with, as the server makes them; anything else is an invitation. */
+export const TRANSFER_CODE_PREFIX = 'xfer_';
+/** Where a person upgrades their plan. */
+export const BILLING_PATH = '/dashboard/billing';
 
 /** The lifetimes offered for a new key, in days; null is never. */
 export const EXPIRY_CHOICES: ExpiryChoice[] = [

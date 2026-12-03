@@ -5,6 +5,7 @@ import {
   adminImpersonate,
   adminSetPlan,
   adminGrant,
+  adminTransfer,
   adminIssueLicense,
   adminLicenses,
   adminLookup,
@@ -99,6 +100,7 @@ const actions = (context: Mutation) => ({
 const billingActions = (token: string | null) => ({
   setPlan: (id: string, request: Record<string, unknown>) => adminSetPlan(token || '', id, request),
   grant: (id: string, request: Record<string, unknown>) => adminGrant(token || '', id, request),
+  transfer: (id: string, request: Record<string, unknown>) => adminTransfer(token || '', id, request),
 });
 
 /** Access and refresh metadata are independent of whichever tab happens to be selected. */

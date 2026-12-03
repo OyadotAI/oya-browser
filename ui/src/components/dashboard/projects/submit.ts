@@ -6,6 +6,8 @@ import { createApiKey, importApiKey } from '@/lib/api';
 import { busyRun, close, remove, show } from './actions';
 import { call, message, projectIdFor, projectRequest } from './project-api';
 import { loadProjects, openProject } from './session';
+import { offerTransfer, previewTransfer } from './transfer';
+import { TRANSFER_CODE_PREFIX } from './constants';
 import type { JoinAnswer, PickerContext, Project, SubmitForm } from './types';
 
 /** Renames the target, then returns to its options. */
@@ -57,8 +59,10 @@ async function importKey(c: PickerContext) {
 /** The error when an invitation is refused without a reason. */
 const JOIN_FAILED = 'That invitation could not be used';
 
-/** Joins a project with an invitation code and opens it. */
+/** Joins a project with an invitation code and opens it; a transfer code goes to review instead. */
 async function join(c: PickerContext) {
+  const code = c.ui.secret.trim();
+  if (code.startsWith(TRANSFER_CODE_PREFIX)) return previewTransfer(c, code);
   const init = { method: 'POST', body: JSON.stringify({ code: c.ui.secret.trim() }) };
   const data = await call<JoinAnswer>(c.session.token!, '/auth/projects/join', init, JOIN_FAILED);
   const list = await loadProjects(c.session);
@@ -74,6 +78,7 @@ const SUBMITTERS: Record<SubmitForm, (c: PickerContext) => Promise<void>> = {
   new: create,
   import: importKey,
   join,
+  transfer: offerTransfer,
 };
 
 /** Submits the open form; a failure lands in the alert, with a repair path when there is one. */

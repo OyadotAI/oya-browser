@@ -35,7 +35,12 @@ export default function ProjectRow({ c, project }: Props) {
         >
           {project.name.slice(0, BADGE_LETTERS).toUpperCase()}
         </span>
-        <span className="min-w-0 flex-1 truncate text-sm font-medium text-text">{project.name}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium text-text">{project.name}</span>
+          {project.transferredTo && (
+            <span className="block truncate text-xs text-text-dim">Transferred to {project.transferredTo}</span>
+          )}
+        </span>
         {c.ui.pending === project.id ? (
           <Loader2 aria-label="Opening" className="h-4 w-4 shrink-0 animate-spin text-text-dim" />
         ) : (

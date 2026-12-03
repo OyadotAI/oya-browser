@@ -158,7 +158,9 @@ describe('download counter', () => {
     );
   });
 
-  it('refuses to log in as another admin', async () => {
+  it('refuses to log in as another admin', async (t) => {
+    t.after(() => license.setModuleForTests(null));
+    license.setModuleForTests({ start() {}, admit: () => ({ ok: true, message: '' }), isHosted: () => true });
     const find = async (id: string) => ({ id, email: 'b@getoya.ai', email_confirmed_at: 'x' }) as any;
     await assert.rejects(admin.impersonate('adm2', { id: 'adm' }, undefined, find), { status: 403 });
   });

@@ -63,6 +63,16 @@ export const TOTP_CODE = /^\d{6}$/;
 
 /** Milliseconds in a day, for API key lifetimes. */
 export const DAY_MS = 86_400_000;
+/** How long a caller is told to wait (Retry-After, seconds) when a key's owner could not be read. */
+export const OWNER_RETRY_AFTER_S = 10;
+/** Milliseconds per second. */
+export const MS_PER_SECOND = 1000;
+/** A minute: the longest a replica that missed an owner-change broadcast keeps using the old owner. */
+const DEFAULT_OWNER_CACHE_TTL_MS = 60_000;
+/** How long a key's owner is trusted from cache before it is read again: OYA_OWNER_CACHE_TTL_MS, or a minute. */
+export const OWNER_CACHE_TTL_MS = Number(process.env.OYA_OWNER_CACHE_TTL_MS) || DEFAULT_OWNER_CACHE_TTL_MS;
+/** Where a project id's key-digest prefix starts: after "prj_". */
+export const PROJECT_DIGEST_FROM = 'prj_'.length;
 /** Shortest lifetime a new API key may be given, in days. */
 export const MIN_KEY_DAYS = 1;
 /** Longest lifetime a new API key may be given, in days: ten years. */
