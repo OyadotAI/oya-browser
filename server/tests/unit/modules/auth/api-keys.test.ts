@@ -94,6 +94,19 @@ describe('getKeyOwner', () => {
       mock.restoreAll();
     });
 
+    it('drops the owner of a key deleted elsewhere, so a later outage never serves it', async () => {
+      mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const key = keys.generateKey();
+      await apiKeys.registerApiKey(key, 'user-gone', 'deleted');
+      assert.equal(await apiKeys.getKeyOwner(key), 'user-gone');
+      await getConnection().delete('api_keys', { key_hash: keys.keyDigest(key) });
+      mock.timers.tick(OWNER_CACHE_TTL_MS);
+      assert.equal(await apiKeys.getKeyOwner(key), null);
+      breakStorage();
+      await assert.rejects(apiKeys.getKeyOwner(key), { code: 'owner_unavailable' });
+      mock.restoreAll();
+    });
+
     it('expiring every owner reads each again, and still serves it while storage is down', async () => {
       mock.timers.enable({ apis: ['Date'], now: Date.now() });
       const [moved, held] = [keys.generateKey(), keys.generateKey()];

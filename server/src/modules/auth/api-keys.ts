@@ -82,8 +82,17 @@ async function lookupOwner(digest: string, stale?: CachedOwner) {
   // Only cache a fresh hit. Caching null would pin a key registered on another
   // instance to "no account" for the life of the process, silently falling
   // back to the server-wide OpenAI config.
-  if (read.owner && read.fresh && started === generation) ownerCache.set(digest, { owner: read.owner, at: Date.now() });
+  if (read.fresh && started === generation) keepFresh(digest, read.owner);
   return read.owner;
+}
+
+/**
+ * Caches a fresh owner, or drops the entry when the key has none any more (deleted
+ * on another replica), so a later outage never serves the owner of a deleted key.
+ */
+function keepFresh(digest: string, owner: string | null) {
+  if (owner) ownerCache.set(digest, { owner, at: Date.now() });
+  else ownerCache.delete(digest);
 }
 
 /** The expired owner when storage could not be read and there is one; otherwise the error stands. */
@@ -352,6 +361,7 @@ function announceRevoked(digest: string) {
 export async function deleteApiKey(id, userId) {
   if (!(await deleteKey(id, userId))) throw new HttpError(Status.NOT_FOUND, 'Key not found');
   uncacheKey(id);
+  generation++; // a lookup in flight must not cache the deleted key's owner again
   ownerCache.delete(id);
   announceRevoked(id);
 }
