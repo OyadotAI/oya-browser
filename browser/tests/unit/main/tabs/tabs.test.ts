@@ -356,6 +356,15 @@ describe('TabManager', () => {
     assert.deepEqual([first, second], [1, 2]);
   });
 
+  it('still sends the strip when a listed tab lost its page to a closing window', async () => {
+    const id = ctx.tabs.createTab('https://a.test/');
+    await flush();
+    ctx.tabs.find(id).view.webContents = undefined;
+    ctx.tabs.sendTabList();
+    const [row] = ctx.shell.sentOn('tabs-updated').at(-1);
+    assert.deepEqual([row.loading, row.canGoBack, row.canGoForward], [false, false, false]);
+  });
+
   it("marks no tab as the agent's in idle AI Mode, so the shown tab can still be dragged", () => {
     ctx.tabs.createTab('https://a.test/');
     ctx.control.state = { connected: true, mode: 'agent', mine: false, localClients: 0, interactive: false };

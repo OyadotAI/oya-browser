@@ -122,6 +122,13 @@ const markSummary = (t: Tab, marks: TabMarks): Pick<TabSummary, 'agent' | 'shari
   sharing: marks.sharing(t.id),
 });
 
+/**
+ * The tab's page, or undefined once Electron destroyed it: a closing window takes its views' pages
+ * with it while the tab is still listed, and a strip refresh from another service (a translation
+ * settling) then crashed the main process reading it.
+ */
+const liveContents = (t: Tab): WebContents | undefined => t.view.webContents as WebContents | undefined;
+
 /** What the tab strip shows for one tab. */
 function tabSummary(t: Tab, activeTabId: number | null, marks: TabMarks): TabSummary {
   return {
@@ -130,7 +137,7 @@ function tabSummary(t: Tab, activeTabId: number | null, marks: TabMarks): TabSum
     active: t.id === activeTabId,
     ...markSummary(t, marks),
     ...loadSummary(t),
-    ...historySummary(t.view.webContents.navigationHistory),
+    ...historySummary(liveContents(t)?.navigationHistory),
   };
 }
 
@@ -146,7 +153,7 @@ const placeSummary = (t: Tab): Pick<TabSummary, 'title' | 'url' | 'home' | 'favi
 
 /** Whether the tab is loading, why it failed if it did, and its page's translate chip when it has one. */
 function loadSummary(t: Tab): Pick<TabSummary, 'loading' | 'loadError' | 'translation'> {
-  const loading = !!t.navigationPending || Boolean(t.view.webContents.isLoading?.());
+  const loading = !!t.navigationPending || Boolean(liveContents(t)?.isLoading?.());
   return { loading, loadError: t.loadError || null, ...(t.translation ? { translation: t.translation } : {}) };
 }
 
