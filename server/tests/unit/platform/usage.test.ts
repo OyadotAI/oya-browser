@@ -178,6 +178,20 @@ describe('usage', () => {
     assert.equal(person, undefined, 'an owner dropped while idle is learned again at admission');
   });
 
+  it('keeps billing the owner of a cloud browser left open across the hour', async () => {
+    usage.setOwnerResolver(async () => 'user-1', 60_000);
+    usage.billTo('key-a', 'user-1');
+    usage.browserConnected('key-a', 'cloud-1', true);
+    mock.timers.tick(MS_PER_HOUR);
+    await usage.refreshOwners();
+    await usage.drain();
+    const rows = await getConnection().select('usage', { api_key: usage.personRow('user-1') });
+    assert.equal(
+      rows.reduce((sum, r) => sum + r.cloud_seconds, 0),
+      MS_PER_HOUR / MS_PER_SECOND,
+    );
+  });
+
   it('bills nothing to anyone for a key with no owner learned', () => {
     usage.billTo('', 'user-1');
     usage.record('key-a', 'agent_steps', 3);

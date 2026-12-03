@@ -100,14 +100,15 @@ export function refreshOwners() {
 let refreshing: Promise<void> | null = null;
 
 /**
- * One round: owners of keys idle this hour are dropped (admission learns them
- * again), and the active ones that are due are read a few at a time, so the
+ * One round: owners of keys idle this hour, with no browser open, are dropped
+ * (admission learns them again), and the active ones that are due are read a few at a time, so the
  * round never takes the whole pool from requests.
  */
 async function refreshDue() {
   if (!resolveOwner) return;
   const now = Date.now();
-  for (const id of owners.keys()) if (buckets.get(id)?.hour !== hourOf()) owners.delete(id);
+  // A key with a browser still open is not idle: its next settle books seconds that need the owner.
+  for (const id of owners.keys()) if (buckets.get(id)?.hour !== hourOf() && !live.get(id)?.size) owners.delete(id);
   const due = [...owners].filter(([, owner]) => now - owner.at >= ownerTtl);
   for (let i = 0; i < due.length; i += OWNER_REFRESH_BATCH)
     await Promise.all(due.slice(i, i + OWNER_REFRESH_BATCH).map(([id, owner]) => refreshOwner(id, owner)));
