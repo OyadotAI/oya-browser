@@ -56,6 +56,23 @@ it('turns a bold heading and triple-star emphasis into single chat bold', () => 
 it('takes a reaction whose closing bracket the model dropped, and never shows the marker', () => {
   assert.deepEqual(splitReaction('[react:🎉 Glad you enjoyed it!'), { text: 'Glad you enjoyed it!', reaction: '🎉' });
 });
+it('takes a bracketed emoji written without react: as the reaction and never shows it', () => {
+  assert.deepEqual(splitReaction('[🔥] Great.'), { text: 'Great.', reaction: '🔥' });
+});
+it('leaves a bracketed emoji that is not an allowed reaction as written', () => {
+  for (const text of ['[🤖] Hi.', 'Booked [✅]\nPaid [❌]', '[©] 2026'])
+    assert.deepEqual(splitReaction(text), { text });
+});
+it('takes a bracketed emoji at the end of a reply as the reaction', () => {
+  assert.deepEqual(splitReaction('See you then. [👍]'), { text: 'See you then.', reaction: '👍' });
+});
+it('prefers an explicit react: marker over a bracketed emoji', () => {
+  assert.deepEqual(splitReaction('[👍] Done. [react:🔥]'), { text: 'Done.', reaction: '🔥' });
+});
+it('leaves brackets holding words, numbers, several emoji or a mid-reply emoji as written', () => {
+  for (const text of ['See [1] and [note].', 'Rated [⭐⭐⭐].', '[🔥 hot deals] today.', 'Booked [✅]\nPaid [❌] now'])
+    assert.deepEqual(splitReaction(text), { text });
+});
 it('removes a marker that names a reaction in words', () => {
   assert.deepEqual(splitReaction('[react:thumbsup] Done.'), { text: 'Done.' });
 });

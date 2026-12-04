@@ -434,7 +434,7 @@ it('searches the directory then reads a found venue in the same reply', async ()
   plainPages(f);
   const reply = await respond(key, 'Brief', [], 'Yoga in Bath', { ...job, program: venueDirectory }, f.services);
   assert.deepEqual(f.pages, [{ url: venues[0], signedIn: true }]);
-  assert.match(reply, /^Yoga at 14:00\.\nhttps:\/\/a\.test\/$/);
+  assert.equal(reply, 'Yoga at 14:00.');
 });
 it('reads up to three distinct builder venues in one reply', async () => {
   const reads = venues.slice(0, 3).map((url) => ['read_public_web', { url }]);
