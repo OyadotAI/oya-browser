@@ -45,6 +45,13 @@ const MARK = new RegExp(
 );
 /** Emoji compare without the variation selector, which models add or drop at will. */
 const bare = (emoji: string) => emoji.replace(/\uFE0F/g, '').trim();
+/**
+ * Models also drop the "react:" and write the emoji alone in brackets, "[🔥]", which a contact once received as text.
+ * Only an allowed reaction, and only at the very start or end of a reply: "Paid [❌]" or "[©] 2026" keep their meaning.
+ */
+const BARE_EMOJI = `\\[\\s*(${REACTIONS.map(bare).join('|')})\\uFE0F?\\s*\\]`;
+/** The bracketed allowed emoji at either end of a reply. */
+const BARE_MARK = new RegExp(`^\\s*${BARE_EMOJI}\\s*|\\s*${BARE_EMOJI}\\s*$`, 'gu');
 /** A reply's words, and the reaction that goes on the contact's own message. */
 interface Split {
   /** What the contact reads. */
@@ -57,7 +64,8 @@ interface Split {
  * reaction is kept only when it is one of the allowed few.
  */
 export function splitReaction(reply: string): Split {
-  const asked = [...reply.matchAll(MARK)][0]?.[1];
+  const bareMark = [...reply.matchAll(BARE_MARK)][0];
+  const asked = [...reply.matchAll(MARK)][0]?.[1] ?? bareMark?.[1] ?? bareMark?.[2];
   const reaction = asked === undefined ? undefined : REACTIONS.find((allowed) => bare(allowed) === bare(asked));
-  return { text: reply.replace(MARK, '').trim(), ...(reaction && { reaction }) };
+  return { text: reply.replace(MARK, '').replace(BARE_MARK, '').trim(), ...(reaction && { reaction }) };
 }
