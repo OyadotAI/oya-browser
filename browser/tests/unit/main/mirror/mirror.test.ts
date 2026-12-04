@@ -82,7 +82,7 @@ function refusedOnce({ answer = OPEN_ACCESS_SETTINGS } = {}) {
 }
 
 /** A mirror over a fake context; `capture` answers the capture, `up` is whether the socket is ready. */
-function mirrorWith({ capture = async (): Promise<any> => CAPTURED, up = true }: any = {}) {
+function mirrorWith({ capture = async (): Promise<any> => CAPTURED, up = true, libraryWarnings }: any = {}) {
   const ctx: any = {
     statuses: [],
     sent: [],
@@ -102,9 +102,10 @@ function mirrorWith({ capture = async (): Promise<any> => CAPTURED, up = true }:
     connect: () => {},
   };
   const seeded: unknown[][] = [];
-  const readLibrary = (source: string, dir: string, profile: string) => ({
-    bookmarks: [{ url: `https://${source}.test/${profile}`, title: dir, time: 1 }],
+  const readLibrary = (source: string, dir: string, profile: string, opened: object[] = []) => ({
+    bookmarks: [{ url: `https://${source}.test/${profile}`, title: dir, time: 1 }, ...opened],
     history: [],
+    ...(libraryWarnings ? { warnings: libraryWarnings } : {}),
   });
   const mirror = new Mirror(ctx, { capture, seed: (...args) => void seeded.push(args), readLibrary });
   return { ctx, mirror, seeded };
@@ -118,6 +119,29 @@ describe('Mirror', () => {
   afterEach(() => {
     mock.timers.reset();
     mock.restoreAll();
+  });
+
+  it('hands the bookmarks it opened from the encrypted files to the library, and never to the server', async () => {
+    const opened = [{ url: 'https://sealed.test/', title: 'Sealed', time: 1 }];
+    const capture = async () => ({
+      ...CAPTURED,
+      profiles: CAPTURED.profiles.map((p) => ({ ...p, bookmarks: opened })),
+    });
+    const { ctx, mirror } = mirrorWith({ capture });
+    await mirror.reimport('chrome');
+    await mirror.onOk({ personaIds: ['p-1', 'p-2'], defaultPersonaId: 'p-1' });
+    const [library] = Object.values(ctx.libraries) as any[];
+    assert.equal(library.bookmarks.at(-1).url, 'https://sealed.test/');
+    assert.ok(!JSON.stringify(ctx.sent).includes('sealed.test'));
+  });
+
+  it("carries the library reader's warning to the import's final status", async () => {
+    // Its own capture: the warning is added to the capture, and the shared one must stay clean for other tests.
+    const capture = async () => ({ ...CAPTURED });
+    const { ctx, mirror } = mirrorWith({ capture, libraryWarnings: ['Bookmarks were not imported.'] });
+    await mirror.reimport('chrome');
+    await mirror.onOk({ personaIds: ['p-1', 'p-2'], defaultPersonaId: 'p-1' });
+    assert.deepEqual(ctx.statuses.at(-1).warnings, ['Bookmarks were not imported.']);
   });
 
   it('imports the chosen browser and says how many profiles and cookies came over', async () => {

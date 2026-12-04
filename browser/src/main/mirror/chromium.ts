@@ -3,13 +3,15 @@
  * own cookie database without starting it or attaching a debugger. Chromium seals
  * cookie values with a key it keeps in the macOS Keychain ("<Browser> Safe Storage");
  * the Keychain asks the person before handing it over. Only the first-party jar is
- * read: a copy kept for another top-level site would replace the real cookie.
+ * read: a copy kept for another top-level site would replace the real cookie. The same
+ * key opens the bookmark files Chromium encrypts, so those are read here too.
  */
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createDecipheriv, pbkdf2Sync } from 'node:crypto';
 import { sqliteRows } from './sqlite.ts';
+import { sealedBookmarks } from './library-read.ts';
 import type { ChromiumSource } from './locate.ts';
 import type { ProfileCapture } from './capture.ts';
 import type { SlimCookie } from './read.ts';
@@ -118,7 +120,9 @@ export function profileCookies(profileDir: string, key: Buffer): SlimCookie[] {
 export async function captureChromium(source: ChromiumSource): Promise<ProfileCapture[]> {
   const key = await cookieKey(source.name);
   return source.profiles.map(({ dir, name, lastUsed }) => {
-    const cookies = profileCookies(path.join(source.userDataDir, dir), key);
-    return { profile: dir, name, lastUsed, cookies };
+    const folder = path.join(source.userDataDir, dir);
+    // The key that opens the cookies opens the bookmarks Chromium encrypts, so no second Keychain prompt.
+    const bookmarks = sealedBookmarks(folder, (sealed) => openValue(sealed.toString('hex'), key, false));
+    return { profile: dir, name, lastUsed, cookies: profileCookies(folder, key), bookmarks };
   });
 }

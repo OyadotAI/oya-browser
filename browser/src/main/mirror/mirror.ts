@@ -251,7 +251,8 @@ export class Mirror {
     const profile = captured.profiles[(msg.personaIds || []).indexOf(msg.defaultPersonaId)];
     if (!profile) return;
     this.seedStorage(captured, msg.defaultPersonaId, profile.profile);
-    const imported = this.readLibrary(captured.source, captured.userDataDir, profile.profile);
+    const imported = this.readLibrary(captured.source, captured.userDataDir, profile.profile, profile.bookmarks);
+    if (imported.warnings?.length) (captured.warnings ??= []).push(...imported.warnings);
     this.ctx.library.importInto(personaPartition(msg.defaultPersonaId), imported);
   }
 

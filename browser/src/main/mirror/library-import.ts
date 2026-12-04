@@ -100,8 +100,8 @@ export class LibraryImport {
   /** Counts only entries retained by the existing validation, deduplication and history cap. */
   private readInto(source: ChromiumSource, profile: string, partition: string): LibraryImportResult {
     const result = this.seams.read(source.userDataDir, profile);
-    if (result.warnings.length && !result.bookmarks.length && !result.history.length)
-      throw Error(result.warnings.join(' '));
+    // Only a part that could not be read fails the import; a notice about encrypted bookmarks is shown with the counts.
+    if (result.failed && !result.bookmarks.length && !result.history.length) throw Error(result.warnings.join(' '));
     const counts = this.deps.library.importInto(partition, result);
     return { ...counts, warnings: result.warnings };
   }

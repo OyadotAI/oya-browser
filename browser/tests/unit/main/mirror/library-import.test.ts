@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { LibraryImport } from '../../../../src/main/mirror/library-import.ts';
+import { readLibraryDetailed } from '../../../../src/main/mirror/library-read.ts';
 import { BrowsingLibrary } from '../../../../src/main/library/index.ts';
 
 /** A scratch source and in-memory destination exercise the public importer contract. */
@@ -38,6 +39,7 @@ function fixture(t: any) {
     ],
     history: [],
     warnings: [] as string[],
+    failed: false,
   });
   const seams = { sources: () => [source], realpath: fs.realpathSync, read };
   const importer = new LibraryImport({ library, persona: deps.persona } as any, seams);
@@ -106,8 +108,23 @@ it('retains the destination snapshot and partial warnings while leaving other pa
 it('fails an entirely unreadable profile and permits a subsequent retry', (t) => {
   const { seams, importer } = fixture(t);
   const original = seams.read;
-  seams.read = () => ({ bookmarks: [], history: [], warnings: ['Bookmarks could not be read.'] });
+  seams.read = () => ({ bookmarks: [], history: [], warnings: ['Bookmarks could not be read.'], failed: true });
   assert.throws(() => importer.import('edge', 'Default'), /could not be read/);
   seams.read = original;
   assert.equal(importer.import('edge', 'Default').bookmarks, 1);
+});
+it('counts a page saved in both the profile and the account bookmarks once', (t) => {
+  const { seams, importer, root } = fixture(t);
+  const page = (name: string) =>
+    JSON.stringify({ roots: { bookmark_bar: { type: 'url', url: 'https://both.test/', name, date_added: '1' } } });
+  fs.writeFileSync(path.join(root, 'Default', 'Bookmarks'), page('Local'));
+  fs.writeFileSync(path.join(root, 'Default', 'AccountBookmarks'), page('Account'));
+  seams.read = readLibraryDetailed as typeof seams.read;
+  assert.equal(importer.import('edge', 'Default').bookmarks, 1);
+});
+it('finishes with the notice, not an error, when nothing was imported and nothing failed to read', (t) => {
+  const { seams, importer } = fixture(t);
+  seams.read = () => ({ bookmarks: [], history: [], warnings: ['Bookmarks were not imported.'], failed: false });
+  const result = importer.import('edge', 'Default');
+  assert.deepEqual([result.bookmarks, result.warnings], [0, ['Bookmarks were not imported.']]);
 });

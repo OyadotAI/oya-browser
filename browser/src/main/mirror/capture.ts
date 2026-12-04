@@ -3,6 +3,7 @@ import { sourceBrowser, type Source } from './locate.ts';
 import { captureDevice, type DeviceElectron } from './device.ts';
 import { captureChromium } from './chromium.ts';
 import type { SlimCookie } from './read.ts';
+import type { LibraryEntry } from '../library/index.ts';
 
 /** One captured profile: its identity and its cookies. */
 export interface ProfileCapture {
@@ -16,6 +17,8 @@ export interface ProfileCapture {
   chromeVersion?: string;
   /** Its cookies, in the pool's shape. */
   cookies: SlimCookie[];
+  /** Bookmarks a Chromium source keeps encrypted, opened with its storage key. They stay on this machine. */
+  bookmarks?: LibraryEntry[];
 }
 
 /** A whole capture: the real device, shared by every profile, and each profile's cookies. */
