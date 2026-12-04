@@ -3,7 +3,7 @@ import { ScriptField } from './script-field';
 import { useRef } from 'react';
 import { ArrowUp, ArrowDown, Plus, Trash2 } from 'lucide-react';
 import { brokenSource, reorder } from './workflow';
-import type { Step, Tool } from './definitions';
+import { inputLabel, inputName, type Step, type Tool } from './definitions';
 /** State and callbacks supplied by the owning editor. */ interface Props {
   /** Lock the JavaScript field for viewing or while saving. */ readOnly: boolean;
   /** Public workflow arguments and their consuming steps. */ required: Map<string, string[]>;
@@ -166,8 +166,8 @@ function HttpTool({ tool, apiReady }: Pick<Props, 'tool' | 'apiReady'>) {
         <input className={field} value={tool.description} readOnly />
       </label>
       <label className="grid gap-1">
-        Input names (comma-separated)
-        <input className={field} value={tool.inputs.join(',')} readOnly />
+        Inputs
+        <input className={field} value={tool.inputs.map(inputLabel).join(', ')} readOnly />
       </label>
       <p className="font-mono text-sm">
         Request: {tool.method} {tool.path}
@@ -201,7 +201,7 @@ export function ToolEditor(props: Props) {
         Input names (comma-separated)
         <input
           className={field}
-          value={tool.inputs.join(',')}
+          value={tool.inputs.map(inputName).join(',')}
           onChange={(e) =>
             change({ ...tool, inputs: e.target.value ? e.target.value.split(',').map((s) => s.trim()) : [] })
           }

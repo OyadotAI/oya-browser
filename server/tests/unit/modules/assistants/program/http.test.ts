@@ -10,7 +10,7 @@ import { fakeHttps, resolveTo } from '../../../support/https.ts';
 ownDataDir();
 const { control } = await import('../../../../../src/modules/control/service.ts');
 const { create } = await import('../../../../../src/modules/assistants/records.ts');
-const { saveProgram, previewProgram, saveConnection, invoke, runtimeTrace } =
+const { saveProgram, previewProgram, saveConnection, invoke, runtimeTrace, modelTools } =
   await import('../../../../../src/modules/assistants/program/index.ts');
 const { submit, threadKey } = await import('../../../../../src/modules/assistants/inbox.ts');
 const { processThread } = await import('../../../../../src/modules/assistants/worker.ts');
@@ -32,7 +32,7 @@ afterEach(() => mock.restoreAll());
 async function assistant(connection: object | null = { contactHeader: 'x-move-contact' }) {
   resolveTo(['93.184.216.34']);
   const { id } = await create(project, { name: 'Shopper', instructions: 'Help' });
-  await saveProgram(project, id, { program, revision: 0 });
+  await saveProgram(project, id, { program, revision: 0 }, true);
   if (connection)
     await saveConnection(project, id, { baseUrl: 'https://api.example.test/v1', secret: SECRET, ...connection });
   return id;
@@ -155,7 +155,7 @@ it('sends the contact the turn came from, whatever the model is asked to claim',
 
 it('saves only GET or POST tools whose path uses their own inputs, and never as workflow steps', async () => {
   const id = await assistant(null);
-  const save = (tool) => saveProgram(project, id, { program: { events: {}, tools: [tool] }, revision: 1 });
+  const save = (tool) => saveProgram(project, id, { program: { events: {}, tools: [tool] }, revision: 1 }, true);
   await assert.rejects(save({ ...member, method: 'DELETE' }), /Choose GET or POST/);
   for (const path of ['members', '//evil.example/x', '/a//b', '/a/../b', '/a?b=1', '/a/{x', '/a/{Bad}'])
     await assert.rejects(save({ ...member, path }), /path that starts with \//, path);
@@ -168,12 +168,12 @@ it('saves only GET or POST tools whose path uses their own inputs, and never as 
     steps: [{ tool: 'find_member', from: 'input' }],
   };
   await assert.rejects(
-    saveProgram(project, id, { program: { events: {}, tools: [member, flow] }, revision: 1 }),
+    saveProgram(project, id, { program: { events: {}, tools: [member, flow] }, revision: 1 }, true),
     /JavaScript function/,
   );
 });
 
-it('lets neither a tester turn nor an operator preview speak for a contact, and says which channel a call came from', async () => {
+it('lets neither a tester turn nor an operator preview speak for a contact (an operator’s preview sends nothing at all)', async () => {
   const id = await assistant();
   const sent = fakeHttps({ body: '{}' });
   await submit(project, id, 'test', { contact: 'member-7', messageId: 't1', text: 'hi' });
@@ -187,10 +187,7 @@ it('lets neither a tester turn nor an operator preview speak for a contact, and 
   await test(id, 'find_member', { member_id: 'm1', detail: 'x' }, { contact: 'member-9' }, false);
   assert.deepEqual(
     sent.map((s) => [s.options.headers['x-move-contact'], s.options.headers['x-oya-channel']]),
-    [
-      [undefined, 'test'],
-      [undefined, 'preview'],
-    ],
+    [[undefined, 'test']],
   );
 });
 
@@ -209,12 +206,158 @@ it('says a test made a real request only when one reached the API', async () => 
   assert.equal((await test(ready, 'find_member', { member_id: 'm1', detail: 'x' })).live, true);
 });
 
-it('sends numbers, booleans and objects in a JSON body as they are, not as text', async () => {
+/** The shopper's booking call as the API defines it: camelCase fields, an integer, an optional one, and Oya's proof of the yes. */
+const approval = {
+  kind: 'http',
+  name: 'record_approval',
+  description: 'Store the yes',
+  method: 'POST',
+  path: '/approvals',
+  inputs: [
+    'classRef',
+    { name: 'pricePence', type: 'integer' },
+    { name: 'note', optional: true },
+    { name: 'yesMessageId', from: 'message' },
+  ],
+};
+/** An assistant whose program is the booking call alone. */
+async function approvalAssistant() {
+  resolveTo(['93.184.216.34']);
+  const { id } = await create(project, { name: 'Shopper', instructions: 'Help' });
+  await saveProgram(project, id, { program: { events: {}, tools: [approval] }, revision: 0 }, true);
+  await saveConnection(project, id, { baseUrl: 'https://api.example.test/v1', secret: SECRET });
+  return id;
+}
+/** A builder's test of the booking call. */
+const book = (id, input) =>
+  previewProgram(
+    project,
+    id,
+    { program: { events: {}, tools: [approval] }, kind: 'tool', name: 'record_approval', input },
+    true,
+  );
+
+it("sends the API's own field names and types, leaves out what was not given, and fills the message id itself", async () => {
+  const id = await approvalAssistant();
+  const sent = fakeHttps({ status: 201, body: '{"approvalId":"a1"}' });
+  const result = await book(id, { classRef: 'c-9', pricePence: 1200, yesMessageId: 'invented-by-the-model' });
+  assert.equal(result.ok, true, result.error);
+  const body = JSON.parse(sent[0].body);
+  assert.deepEqual(
+    { ...body, yesMessageId: undefined },
+    { classRef: 'c-9', pricePence: 1200, yesMessageId: undefined },
+  );
+  assert.match(body.yesMessageId, /^preview-[0-9a-f-]{36}$/);
+  await book(id, { classRef: 'c-9', pricePence: 1200 });
+  assert.notEqual(JSON.parse(sent[1].body).yesMessageId, body.yesMessageId);
+});
+
+it('refuses a wrong type or a missing required input before sending anything, naming only the input', async () => {
+  const id = await approvalAssistant();
+  const sent = fakeHttps({ body: '{}' });
+  assert.equal(
+    (await book(id, { classRef: 'c', pricePence: '12.50' })).error,
+    'record_approval needs pricePence as a whole number.',
+  );
+  assert.equal((await book(id, { pricePence: 1 })).error, 'record_approval needs classRef.');
+  assert.equal(sent.length, 0);
+});
+
+it('sends a number given for a text input as text, as the declared contract says', async () => {
   const id = await assistant();
+  const sent = fakeHttps({ body: '{}' });
+  await test(id, 'find_member', { member_id: 7, detail: 3 });
+  assert.equal(sent[0].url.href, 'https://api.example.test/v1/members/7?detail=3');
+  assert.match((await test(id, 'find_member', { member_id: 'm', detail: { a: 1 } })).error, /needs detail as text/);
+});
+
+it('never offers the model an input Oya fills, and declares the real types and which are optional', async () => {
+  const [tool] = modelTools({ events: {}, tools: [approval] });
+  const { properties, required } = tool.function.parameters;
+  assert.deepEqual(properties, {
+    classRef: { type: 'string' },
+    pricePence: { type: 'integer' },
+    note: { type: 'string' },
+  });
+  assert.deepEqual(required, ['classRef', 'pricePence']);
+});
+
+it('refuses malformed input contracts with words the builder can act on', async () => {
+  const id = await assistant(null);
+  const save = (inputs, path = '/x') =>
+    saveProgram(project, id, { program: { events: {}, tools: [{ ...approval, inputs, path }] }, revision: 1 }, true);
+  await assert.rejects(save([{ name: 'a', type: 'date' }]), /input 1 type must be string, integer, number or boolean/);
+  await assert.rejects(save([{ name: 'a', from: 'turn' }]), /input 1 can only be filled from 'message'/);
+  await assert.rejects(
+    save([{ name: 'a', optional: true, from: 'message' }]),
+    /cannot be both optional and filled by Oya/,
+  );
+  await assert.rejects(save([{ name: 'a', type: 'integer', from: 'message' }]), /takes no type/);
+  await assert.rejects(save([{ name: 'a', extra: 1 }]), /must be a name or \{ name, type, optional, from \}/);
+  await assert.rejects(save([{ name: 'a_b', optional: true }], '/x/{a_b}'), /which is optional/);
+  const fn = { kind: 'function', name: 'f', description: 'd', inputs: ['camelCase'], code: 'return 1;' };
+  await assert.rejects(
+    saveProgram(project, id, { program: { events: {}, tools: [fn] }, revision: 1 }, true),
+    /lowercase letters, digits or underscores/,
+  );
+});
+
+it('saves an unchanged program byte-identical, string inputs as strings', async () => {
+  const id = await assistant();
+  const saved = await saveProgram(project, id, { program, revision: 1 }, true);
+  assert.deepEqual(saved.program.tools, program.tools);
+});
+
+it('lets only an administrator add, change or remove http tools, while anyone may edit the rest', async () => {
+  const id = await assistant();
+  const greet = { kind: 'function', name: 'greet', description: 'Greet', inputs: [], code: "return 'hi';" };
+  await saveProgram(project, id, { program: { events: {}, tools: [...program.tools, greet] }, revision: 1 }, false);
+  for (const tools of [
+    [member, greet],
+    [{ ...member, path: '/other' }, booking, greet],
+    [member, booking, greet, approval],
+  ])
+    await assert.rejects(
+      saveProgram(project, id, { program: { events: {}, tools }, revision: 2 }, false),
+      /Only a project administrator/,
+    );
+  const sent = fakeHttps({ body: '{}' });
+  const result = await previewProgram(
+    project,
+    id,
+    { program, kind: 'tool', name: 'find_member', input: { member_id: 'm', detail: 'x' } },
+    false,
+  );
+  assert.deepEqual([result.error, result.live, sent.length], ['This tool is not set up yet.', undefined, 0]);
+});
+
+it('takes 16 tools and refuses 17', async () => {
+  const id = await assistant(null);
+  const many = (n) => Array.from({ length: n }, (_, i) => ({ ...member, name: 'tool_' + i }));
+  await saveProgram(project, id, { program: { events: {}, tools: many(16) }, revision: 1 }, true);
+  await assert.rejects(
+    saveProgram(project, id, { program: { events: {}, tools: many(17) }, revision: 2 }, true),
+    /Invalid number/,
+  );
+});
+
+it('gives the message id only to a verified sender; an sdk turn naming any contact cannot record a yes', async () => {
+  const id = await approvalAssistant();
   const sent = fakeHttps({ status: 201, body: '{}' });
-  const input = { session: { id: 's1', seats: 2 }, date: 3 };
-  await test(id, 'create_booking', input);
-  assert.deepEqual(JSON.parse(sent[0].body), input);
-  await test(id, 'find_member', { member_id: 7, detail: { a: 1 } });
-  assert.equal(sent[1].url.href, 'https://api.example.test/v1/members/7?detail=%7B%22a%22%3A1%7D');
+  await submit(project, id, 'sdk', { contact: 'member-7', messageId: 's1', text: 'yes' });
+  let result;
+  await processThread(threadKey(project, id, 'sdk', 'member-7'), control(), async (_k, _i, _h, _t, job) => {
+    assert.equal(job.call.messageId, undefined);
+    result = await invoke(
+      job.program,
+      'record_approval',
+      { classRef: 'c', pricePence: 1 },
+      runtimeTrace(),
+      undefined,
+      job.call,
+    ).catch((e) => e.message);
+    return 'Done';
+  });
+  assert.equal(result, 'This tool only runs for a message from a verified sender, such as WhatsApp.');
+  assert.equal(sent.length, 0);
 });

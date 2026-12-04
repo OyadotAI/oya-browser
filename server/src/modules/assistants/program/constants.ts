@@ -1,6 +1,6 @@
 /** Resource budgets for builder-supplied code, independent of the server's model worker. */
 export const PROGRAM_LIMIT = {
-  tools: 12,
+  tools: 16,
   inputs: 8,
   steps: 6,
   name: 48,
@@ -38,6 +38,9 @@ export const HTTP_PATH_CHARS = 512;
 export const HTTP_BODY_FACTOR = 4;
 /** Sizes of an assistant's API connection: its base URL, the contact header's name and the key. */
 export const API_LIMIT = { baseUrl: 512, header: 64, secret: 4_096 };
+
+/** How a builder's test message id starts; a fresh one per test, since an API may take one action per id. */
+export const PREVIEW_MESSAGE_PREFIX = 'preview-';
 
 /** Defaults for all existing assistants. */
 export const EMPTY_PROGRAM = { events: {}, tools: [] };

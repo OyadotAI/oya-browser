@@ -1,12 +1,12 @@
 /** Calculate argument requirements and keep explicit result references attached to their producer. */
-import type { Step, Tool } from './definitions';
+import { requiredInputs, type Step, type Tool } from './definitions';
 /** Columns in the tester are derived from exactly the steps that consume workflow input. */
 export function workflowInputs(tool: Tool, tools: Tool[]) {
-  const fields = new Map<string, string[]>(tool.inputs.filter(Boolean).map((key) => [key, []]));
+  const fields = new Map<string, string[]>(requiredInputs(tool).map((key) => [key, []]));
   for (const [index, step] of (tool.steps || []).entries()) {
     if (step.from !== 'input') continue;
     const fn = tools.find((entry) => entry.kind === 'function' && entry.name === step.tool);
-    for (const key of fn?.inputs.filter(Boolean) || [])
+    for (const key of fn ? requiredInputs(fn) : [])
       fields.set(key, [...(fields.get(key) || []), 'Step ' + (index + 1) + ' · ' + step.tool]);
   }
   return fields;

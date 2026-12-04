@@ -5100,6 +5100,9 @@
           },
           "409": {
             "description": "Saved revision changed. Reload before saving."
+          },
+          "403": {
+            "description": "Only a project administrator can add, change or remove http tools."
           }
         },
         "requestBody": {
@@ -6407,8 +6410,49 @@
                     },
                     "inputs": {
                       "type": "array",
+                      "maxItems": 8,
                       "items": {
-                        "type": "string"
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "description": "A required string input."
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-zA-Z0-9_]*$"
+                              },
+                              "type": {
+                                "type": "string",
+                                "enum": [
+                                  "string",
+                                  "integer",
+                                  "number",
+                                  "boolean"
+                                ]
+                              },
+                              "optional": {
+                                "type": "boolean",
+                                "enum": [
+                                  true
+                                ]
+                              },
+                              "from": {
+                                "type": "string",
+                                "enum": [
+                                  "message"
+                                ],
+                                "description": "Filled by Oya with an opaque id of the message the turn answers; never offered to the model, and only given for a verified sender (whatsapp, or a signed webhook), otherwise the tool is refused. A reference, not proof of what the member said: check it against the message text and allow one action per id."
+                              }
+                            },
+                            "required": [
+                              "name"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
                       }
                     },
                     "kind": {
@@ -6495,6 +6539,11 @@
             "type": "boolean",
             "readOnly": true,
             "description": "Whether an API key is set, so http tools can call out."
+          },
+          "administrator": {
+            "type": "boolean",
+            "readOnly": true,
+            "description": "Whether the caller is a project administrator. Only an administrator may add, change or remove http tools, or test them with the API key."
           }
         },
         "required": [

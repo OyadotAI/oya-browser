@@ -6,6 +6,7 @@ import { during, previewing } from './lifecycle.ts';
 import { requiredInputs, sourceLabel } from './workflow.ts';
 import { sandbox } from './sandbox.ts';
 import { callHttp, type CallContext } from './http.ts';
+import { checkArgs, filled, modelInputs } from './inputs.ts';
 /** Keep arguments and intermediate outputs JSON-only and bounded before cloning them to a worker. */
 function bounded(input) {
   const data = JSON.stringify(input);
@@ -95,10 +96,12 @@ export async function invoke(program, target, input, trace, signal?: AbortSignal
 const RUN = {
   function: (_program, tool, input, trace, signal) => step(trace, tool, input, signal),
   workflow: (program, tool, input, trace, signal) => workflow(program, tool, input, trace, signal),
-  http: (_program, tool, input, trace, signal, call) => callHttp(tool, input, call, trace, signal),
+  http: (_program, tool, input, trace, signal, call) =>
+    callHttp(tool, filled(tool, input, call?.messageId), call, trace, signal),
 };
 /** Validate top-level declarations; report original-input step requirements at their consuming step. */
 function checkCall(tool, program, input) {
+  if (tool.kind === 'http') return checkArgs(tool, input);
   if (tool.kind !== 'workflow') return inputs(tool, input);
   const consumed = requiredInputs({ ...tool, inputs: [] }, program.tools);
   inputs({ ...tool, inputs: tool.inputs.filter((key) => !consumed.includes(key)) }, input);
@@ -129,16 +132,30 @@ function validEvent(target, value) {
   }
   return false;
 }
-/** Generate portable function declarations with named inputs represented as strings. */
+/** Generate portable function declarations: named strings, or an http tool's own types; never an input Oya fills. */
 export const modelTools = (program) =>
   program.tools.map((t) => ({
     type: 'function',
-    function: { name: t.name, description: t.description, parameters: parameters(requiredInputs(t, program.tools)) },
+    function: { name: t.name, description: t.description, parameters: parametersOf(t, program.tools) },
   }));
+/** A function's or workflow's inputs are required strings; an http tool's carry their type and may be optional. */
+function parametersOf(tool, tools) {
+  if (tool.kind !== 'http') return parameters(requiredInputs(tool, tools).map((name) => ({ name, type: 'string' })));
+  return parameters(modelInputs(tool));
+}
+/** One parameter offered to the model. */
+interface ParameterSpec {
+  /** The argument's name. */
+  name: string;
+  /** Its JSON type. */
+  type: string;
+  /** Whether the model may leave it out. */
+  optional?: boolean;
+}
 /** Share the named input contract across model providers. */
-const parameters = (inputs) => ({
+const parameters = (specs: ParameterSpec[]) => ({
   type: 'object',
-  properties: Object.fromEntries(inputs.map((k) => [k, { type: 'string' }])),
-  required: inputs,
+  properties: Object.fromEntries(specs.map((s) => [s.name, { type: s.type }])),
+  required: specs.filter((s) => !s.optional).map((s) => s.name),
   additionalProperties: false,
 });

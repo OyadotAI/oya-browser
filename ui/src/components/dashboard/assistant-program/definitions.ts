@@ -3,10 +3,33 @@ export interface Step {
   /** Existing function to invoke. */ tool: string;
   /** Value supplied to this step. */ from: 'input' | 'previous' | number;
 }
+/** An http tool input saved as an object: only the fields that differ from a required string. */
+export interface InputObject {
+  /** The name the model sees and the API receives. */ name: string;
+  /** Its JSON type, when not a string. */ type?: 'string' | 'integer' | 'number' | 'boolean';
+  /** Present when the model may leave it out. */ optional?: true;
+  /** Present when Oya fills it with the message id. */ from?: 'message';
+}
+/** A required string's name, or an http tool input's full contract. */ export type Input = string | InputObject;
+/** The input's name, whichever form it is saved in. */
+export const inputName = (i: Input) => (typeof i === 'string' ? i : i.name);
+/** How the console names an input: its type when not text, whether it is optional, and whether Oya fills it. */
+export function inputLabel(i: Input) {
+  if (typeof i === 'string') return i;
+  if (i.from) return i.name + ' (set by Oya: message id)';
+  const notes = [i.type && i.type !== 'string' ? i.type : '', i.optional ? 'optional' : ''].filter(Boolean);
+  return notes.length ? i.name + ' (' + notes.join(', ') + ')' : i.name;
+}
+/** The inputs a test must give: required ones the model sets, not optional ones and not those Oya fills. */
+export const requiredInputs = (tool: Tool) =>
+  tool.inputs
+    .filter((i) => typeof i === 'string' || (!i.optional && !i.from))
+    .map(inputName)
+    .filter(Boolean);
 /** Contract for a function or workflow offered to the model. */ export interface Tool {
   /** Model-visible identifier. */ name: string;
   /** When the model should pick it. */ description: string;
-  /** Required named arguments. */ inputs: string[];
+  /** Named arguments; an http tool's may be typed, optional or filled by Oya. */ inputs: Input[];
   /** Selects how this tool executes; an http tool is edited through the API only. */ kind:
     'function' | 'workflow' | 'http';
   /** GET or POST, for an http tool. */ method?: 'GET' | 'POST';
@@ -25,6 +48,7 @@ export interface Saved {
   /** Saved version required for a conditional write. */ revision: number;
   /** Assistant-owned events and callable tools. */ program: Program;
   /** Whether an API key is set, so http tools can call out. */ apiReady?: boolean;
+  /** Whether the caller is a project administrator, who alone can change or test http tools. */ administrator?: boolean;
 }
 /** Authoring metadata shared by the picker, example and isolated test. */
 export interface EventContract {

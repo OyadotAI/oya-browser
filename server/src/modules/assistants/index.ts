@@ -51,12 +51,14 @@ assistants.get('/assistants/connections/catalog', authMiddleware, async (req, re
 /** Inspect the program for one assistant in the project. */
 assistants.get('/assistants/:id/program', authMiddleware, async (req, res) => {
   const saved = await readProgram((await projectModel(req, true)).id, req.params.id);
-  res.json({ ...saved, eventCatalog, apiReady: await apiReady(req.params.id) });
+  const administrator = req.principal.role === 'administrator';
+  res.json({ ...saved, eventCatalog, apiReady: await apiReady(req.params.id), administrator });
 });
 /** Save a checked revision without rewriting model or channel settings. */
 assistants.put('/assistants/:id/program', authMiddleware, async (req, res) => {
-  const saved = await saveProgram(await project(req), req.params.id, req.body);
-  res.json({ ...saved, eventCatalog, apiReady: await apiReady(req.params.id) });
+  const administrator = req.principal.role === 'administrator';
+  const saved = await saveProgram(await project(req), req.params.id, req.body, administrator);
+  res.json({ ...saved, eventCatalog, apiReady: await apiReady(req.params.id), administrator });
 });
 /** Run a sample draft in isolation without changing the assistant or its conversations. */
 assistants.post('/assistants/:id/program/test', authMiddleware, async (req, res) =>

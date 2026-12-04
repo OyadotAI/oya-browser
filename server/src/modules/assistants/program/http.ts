@@ -18,6 +18,7 @@ import { Status } from '../../../platform/http-status.ts';
 import { PROGRAM_LIMIT as limit, HTTP_TOOL_MS, HTTP_BODY_FACTOR } from './constants.ts';
 import { previewing } from './lifecycle.ts';
 import type { ApiConnection } from './connection.ts';
+import { inputName } from './inputs.ts';
 
 /** What a call needs beyond the model's arguments, taken from the turn, never from the model. */
 export interface CallContext {
@@ -29,6 +30,8 @@ export interface CallContext {
   channel: string;
   /** Set once a request reached the API, so a builder's test is told only when it really called out. */
   sent?: boolean;
+  /** The id of the message this turn answers, for inputs Oya fills from it. */
+  messageId?: string;
 }
 
 /** What the model reads when the call did not produce an answer. */
@@ -104,10 +107,16 @@ function target(tool, input, baseUrl: string) {
   const used = new Set<string>();
   const path = tool.path.replace(PLACEHOLDER, (_m: string, k: string) => (used.add(k), segment(tool, k, input[k])));
   const url = new URL(baseUrl + path);
-  const rest = Object.fromEntries(tool.inputs.filter((k) => !used.has(k)).map((k) => [k, input[k]]));
+  const rest = remaining(tool, input, used);
   if (tool.method === 'GET') for (const [k, v] of Object.entries(rest)) url.searchParams.set(k, asText(v));
   if (!within(url, baseUrl)) throw Error(unusable(tool));
   return { url, body: tool.method === 'POST' ? JSON.stringify(rest) : undefined };
+}
+
+/** The inputs the path did not use and the call has values for, under their own names. */
+function remaining(tool, input, used: Set<string>) {
+  const names = tool.inputs.map(inputName).filter((k) => !used.has(k) && Object.hasOwn(input, k));
+  return Object.fromEntries(names.map((k) => [k, input[k]]));
 }
 
 /** One path segment from an input value; empty, `.` and `..` would change which path is called. */

@@ -193,9 +193,16 @@ function replyOptions(job, definition, program, context) {
   const call = callContext(job);
   return { ...job, turn, program, context, pin: definition.model, connections: definition.connections, browse, call };
 }
+/**
+ * Channels whose sender Oya itself verified: WhatsApp's own number, or a gateway that signed the
+ * message. Only there is the message id offered as a reference for a member's yes; on the sdk or test
+ * channels anyone with a project key can name any contact, so a tool that needs it is refused.
+ */
+const VERIFIED_CHANNELS = ['whatsapp', 'webhook'];
 /** The turn's API and the contact it is for, both from storage: nothing the model says chooses either. */
 const callContext = (job) => ({
   channel: job.turn.channel,
+  messageId: VERIFIED_CHANNELS.includes(job.turn.channel) ? job.turn.id : undefined,
   connection: openConnection(job.api),
   contact: job.turn.sender ? unpack('turn-sender', { ...job.turn, value: job.turn.sender }) : null,
 });

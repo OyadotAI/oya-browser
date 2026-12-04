@@ -90,7 +90,8 @@ function Panels({ state, draft, path, apiKey, readOnly, tab }: PanelsProps) {
           kind={isEvent ? 'event' : 'tool'}
           name={name}
           program={draft}
-          sample={isEvent ? contract?.sample || {} : toolSample([...fields.keys()])}
+          sample={isEvent ? contract?.sample || {} : toolSample([...fields.keys()], tool)}
+          locked={!isEvent && tool?.kind === 'http' && state.saved?.administrator === false}
         />
       )}
       {!readOnly && <SaveBar state={state} reset={reset} />}

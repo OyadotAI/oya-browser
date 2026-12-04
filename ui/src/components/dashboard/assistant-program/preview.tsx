@@ -27,6 +27,7 @@ const JSON_INDENT = 2;
   /** Sample drafts owned by this assistant workspace. */ samples: Map<string, string>;
   /** Workflow steps that consume each original argument. */ fields?: Map<string, string[]>;
   /** Initial JSON input for an isolated test. */ sample: object;
+  /** An http tool that only an administrator can test: its test runs without the API key. */ locked?: boolean;
 }
 /** Sample runs never submit a conversation or send a channel reply. */
 function usePreview({ path, apiKey, kind, name, program, sample, samples, fields }: Props) {
@@ -107,6 +108,7 @@ export function PreviewPanel(props: Props) {
       <button type="button" className="btn-ghost h-11 justify-self-start" disabled={busy} onClick={run}>
         {busy ? 'Running…' : 'Run test'}
       </button>
+      {props.locked && <p className="text-sm text-text-muted">Only a project administrator can test this tool.</p>}
       {error && <p role="alert">{error}</p>}
       {result && <Result result={result} />}
     </section>

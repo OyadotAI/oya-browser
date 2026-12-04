@@ -4,7 +4,8 @@ import { control } from '../../control/service.ts';
 import { Status } from '../../../platform/http-status.ts';
 import { HttpError } from '../../../platform/errors.ts';
 import { owned, pack, unpack } from '../records.ts';
-import { EMPTY_PROGRAM } from './constants.ts';
+import { EMPTY_PROGRAM, PREVIEW_MESSAGE_PREFIX } from './constants.ts';
+import { randomUUID } from 'node:crypto';
 import { compile, definition, previewDefinition, invalid } from './definition.ts';
 import { runtimeTrace } from './lifecycle.ts';
 import { event, invoke } from './execute.ts';
@@ -24,20 +25,32 @@ export function snapshot(row) {
 export async function readProgram(project, id) {
   return snapshot(await owned(control().store, 'assistant', project, id));
 }
-/** Recheck scope and revision under the lock so a stale editor cannot overwrite another change. */
-export async function saveProgram(project, id, body) {
+/**
+ * Recheck scope and revision under the lock so a stale editor cannot overwrite another change. Only an
+ * administrator may add, change or remove http tools: they decide what the administrator's API key is
+ * used for. Anyone who may edit can still change everything else around them.
+ */
+export async function saveProgram(project, id, body, administrator = false) {
   await readProgram(project, id);
   const program = definition(body?.program);
   await authoring(project, () => compile(program));
-  return control().store.transact((tx) => storeProgram(tx, project, id, program, body.revision));
+  return control().store.transact((tx) => storeProgram(tx, project, id, program, body.revision, administrator));
+}
+/** The http tools exactly as stored, to tell whether a save changes any. */
+const httpTools = (program) => JSON.stringify((program?.tools ?? []).filter((t) => t.kind === 'http'));
+/** A stale revision conflicts; a change to the http tools by anyone but an administrator is refused. */
+function mayStore(data, program, expected, administrator: boolean) {
+  if ((data.programRevision ?? 0) !== expected)
+    throw new HttpError(Status.CONFLICT, 'This assistant changed. Reload before saving.');
+  if (!administrator && httpTools(data.program) !== httpTools(program))
+    throw new HttpError(Status.FORBIDDEN, 'Only a project administrator can add, change or remove http tools.');
 }
 /** Compare the persisted revision while holding the same lock used by general assistant edits. */
-async function storeProgram(tx, project, id, program, expected) {
+async function storeProgram(tx, project, id, program, expected, administrator) {
   await tx.lock('assistant', id);
   const row = await owned(tx, 'assistant', project, id);
   const data = unpack('assistant', row);
-  if ((data.programRevision ?? 0) !== expected)
-    throw new HttpError(Status.CONFLICT, 'This assistant changed. Reload before saving.');
+  mayStore(data, program, expected, administrator);
   const revision = expected + 1;
   tx.put('assistant', id, { ...row, value: pack('assistant', row, { ...data, programRevision: revision, program }) });
   return { revision, program };
@@ -51,10 +64,16 @@ export async function previewProgram(project, id, body, administrator = false) {
   await readProgram(project, id);
   if (!['event', 'tool'].includes(body?.kind) || typeof body?.name !== 'string') invalid('Choose a function to test.');
   const program = previewDefinition(body.program, body.kind, body.name);
-  const contact = administrator ? testContact(body.contact) : null;
-  const call = { connection: await connectionOf(control().store, id), contact, channel: 'preview' };
+  const call = administrator ? await adminCall(id, body) : { connection: null, contact: null, channel: 'preview' };
   return authoring(project, () => preview(body, program, call));
 }
+/** An administrator's test calls the real API with the real key and, if named, a contact. */
+const adminCall = async (id: string, body) => ({
+  connection: await connectionOf(control().store, id),
+  contact: testContact(body.contact),
+  channel: 'preview',
+  messageId: PREVIEW_MESSAGE_PREFIX + randomUUID(),
+});
 /** The contact a builder's test speaks for, or none: an http test then sends no contact header. */
 const testContact = (v) => (typeof v === 'string' && v.trim() && v.length <= LIMITS.contact ? v : null);
 /** Capture bounded sample failure details for the editor. */

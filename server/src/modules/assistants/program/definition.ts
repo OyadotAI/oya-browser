@@ -5,6 +5,7 @@ import { PROGRAM_LIMIT as limit, HTTP_PATH_CHARS } from './constants.ts';
 import { eventCatalog } from './catalog.ts';
 import { priorStep } from './workflow.ts';
 import { sandbox } from './sandbox.ts';
+import { httpInput, inputName, spec } from './inputs.ts';
 /** Validation failures contain builder-facing context, never guest outputs. */
 export function invalid(reason: string): never {
   throw new HttpError(Status.BAD_REQUEST, reason);
@@ -16,6 +17,13 @@ function name(v, label = 'Tool or input name') {
   const valid = typeof v === 'string' && v.length <= limit.name && /^[a-z][a-z0-9_]*$/.test(v);
   if (!valid || v in Object.prototype || v === 'read_public_web')
     invalid(label + ' must start with a lowercase letter and contain only lowercase letters, digits or underscores.');
+  return v;
+}
+/** An http tool's input name may also be lowerCamel, because it is the field name the API itself uses. */
+function apiName(v, label: string) {
+  const valid = typeof v === 'string' && v.length <= limit.name && /^[a-z][a-zA-Z0-9_]*$/.test(v);
+  if (!valid || v in Object.prototype)
+    invalid(label + ' must start with a lowercase letter and contain only letters, digits or underscores.');
   return v;
 }
 /** Preserve the JavaScript source exactly while rejecting empty or oversized text. */
@@ -69,18 +77,31 @@ function path(v, tool) {
   const stray = plain && /[{}]/.test(v.replace(/\{[a-z][a-z0-9_]*\}/g, ''));
   if (!plain || stray || v.includes('//') || v.split('/').includes('..'))
     invalid('Give ' + tool.name + ' a path that starts with / and uses only letters, digits and / _ . - { }.');
-  for (const [, k] of v.matchAll(/\{([a-z][a-z0-9_]*)\}/g))
-    if (!tool.inputs.includes(k)) invalid('Path uses {' + k + "}, which is not one of the tool's inputs.");
+  for (const [, k] of v.matchAll(/\{([a-z][a-z0-9_]*)\}/g)) placeholder(tool, k);
   return v;
+}
+/** A path placeholder must name one of the tool's inputs, and one that is always there. */
+function placeholder(tool, k: string) {
+  const input = tool.inputs.find((i) => inputName(i) === k);
+  if (!input) invalid('Path uses {' + k + "}, which is not one of the tool's inputs.");
+  if (spec(input).optional) invalid('Path uses {' + k + '}, which is optional; a path input must be required.');
 }
 /** Validate the shared model-facing contract for either tool kind. */
 function contract(t, index) {
   return {
     name: name(t.name, 'Tool ' + (index + 1) + ' name'),
     description: text(t.description, limit.description, 'tool description'),
-    inputs: unique(array(t.inputs, limit.inputs).map((v, i) => name(v, t.name + ' input ' + (i + 1)))),
+    inputs: uniqueInputs(array(t.inputs, limit.inputs).map((v, i) => inputOf(t, v, i))),
     kind: t.kind,
   };
+}
+/** One input: an http tool's may carry a type, be optional or be filled by Oya; any other tool's is a plain name. */
+const inputOf = (t, v, i: number) =>
+  t.kind === 'http' ? httpInput(v, t.name, i, apiName) : name(v, t.name + ' input ' + (i + 1));
+/** Input names must be unique within a tool, whatever form each is saved in. */
+function uniqueInputs(inputs) {
+  unique(inputs.map(inputName));
+  return inputs;
 }
 /** Reject unknown events and references on edits as well as creates. */
 export function definition(raw) {

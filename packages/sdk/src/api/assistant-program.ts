@@ -30,7 +30,7 @@ export type AssistantEvent =
 interface ToolDefinition {
   /** Stable model-facing identifier. */ name: string;
   /** When to call this tool. */ description: string;
-  /** Named string arguments. */ inputs: string[];
+  /** Named arguments: plain names, or for an http tool also input objects. */ inputs: (string | AssistantToolInput)[];
 }
 /** A synchronous JavaScript body or an ordered sequence of named functions. */
 export type AssistantTool = ToolDefinition &
@@ -54,6 +54,19 @@ export type AssistantTool = ToolDefinition &
         }[];
       }
   );
+/** One http tool input as an object. */
+export interface AssistantToolInput {
+  /** The name the model sees and the API receives (lowerCamel allowed). */ name: string;
+  /** Its JSON type; text when left out. */ type?: 'string' | 'integer' | 'number' | 'boolean';
+  /** The model may leave it out; it is then not sent. */ optional?: true;
+  /**
+   * Filled by Oya with an opaque id of the message the turn answers; never offered to the model, and
+   * only given for a verified sender (whatsapp, or a signed webhook); elsewhere the tool is refused. It
+   * is a reference, not proof of what the member said: check it against the message text and allow
+   * one action per id.
+   */
+  from?: 'message';
+}
 /** Self-contained program saved independently of the persona and device. */
 export interface AssistantProgram {
   /** JavaScript handlers keyed by lifecycle event. */ events: Partial<Record<AssistantEvent, string>>;
@@ -73,6 +86,8 @@ export interface AssistantProgramRevision {
   /** Assistant-owned events and callable tools. */ program: AssistantProgram;
   /** Saved version required for a conditional write. */ revision: number;
   /** Whether an API key is set, so http tools can call out. Read-only. */ apiReady?: boolean;
+  /** Whether the caller is a project administrator; only an administrator may add, change or remove http tools (403 otherwise) or test them with the key. Read-only. */
+  administrator?: boolean;
 }
 /**
  * The one API an assistant's http tools call. Only an administrator may read or set it. The key is

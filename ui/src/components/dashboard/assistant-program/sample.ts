@@ -1,12 +1,22 @@
 /** Build runnable examples and explain invalid arguments before a draft test reaches the server. */
+import type { Tool } from './definitions';
 const examples = new Map([
   ['name', 'Sam'],
   ['home', 'Flat 2'],
   ['address', '10 High Street'],
 ]);
+/** Example values by declared type: a test of a typed input starts from a value of that type. */
+const typedExamples: Record<string, unknown> = { integer: 1, number: 1, boolean: true };
 /** Supply illustrative values for declared arguments while the user edits the definition. */
-export function toolSample(inputs: string[]) {
-  return Object.fromEntries(inputs.filter(Boolean).map((key) => [key, examples.get(key) ?? 'Example ' + key]));
+export function toolSample(inputs: string[], tool?: Tool) {
+  return Object.fromEntries(inputs.filter(Boolean).map((key) => [key, example(key, tool)]));
+}
+/** One argument's example: by its declared type when it has one, else by its name. */
+function example(key: string, tool?: Tool) {
+  const declared = tool?.inputs.find((i) => typeof i !== 'string' && i.name === key);
+  const type = typeof declared === 'object' ? declared.type : undefined;
+  if (type && Object.hasOwn(typedExamples, type)) return typedExamples[type];
+  return examples.get(key) ?? 'Example ' + key;
 }
 const toolSyntax = 'Enter values for the tool’s inputs as a JSON object. Use double quotes around field names.';
 const eventSyntax = 'Enter valid JSON. Use double quotes around field names.';

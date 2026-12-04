@@ -436,3 +436,35 @@ it('shows an http tool read-only, says when no key is set, and keeps it unchange
   expect(await screen.findByText('Changes saved.')).toBeTruthy();
   expect((saved[0] as { tools: unknown[] }).tools[0]).toEqual(http);
 });
+
+it('names typed, optional and Oya-filled inputs, starts tests from typed examples, and tells an operator who can test', async () => {
+  const approval = {
+    kind: 'http',
+    name: 'record_approval',
+    description: 'Store the yes',
+    inputs: [
+      'classRef',
+      { name: 'pricePence', type: 'integer' },
+      { name: 'note', optional: true },
+      { name: 'yesMessageId', from: 'message' },
+    ],
+    method: 'POST',
+    path: '/approvals',
+  };
+  mock.mockImplementation(async () => ({
+    revision: 1,
+    program: { events: {}, tools: [approval] },
+    eventCatalog,
+    apiReady: true,
+    administrator: false,
+  }));
+  render(<Workspace apiKey="fixture" id="a" readOnly={false} tab="Tools" />);
+  expect(
+    await screen.findByDisplayValue(
+      'classRef, pricePence (integer), note (optional), yesMessageId (set by Oya: message id)',
+    ),
+  ).toBeTruthy();
+  const sample = JSON.parse((screen.getByLabelText('Sample input (JSON)') as HTMLTextAreaElement).value);
+  expect(sample).toEqual({ classRef: 'Example classRef', pricePence: 1 });
+  expect(screen.getByText('Only a project administrator can test this tool.')).toBeTruthy();
+});
