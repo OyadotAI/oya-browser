@@ -139,6 +139,16 @@ export class Entitlements {
     return standing;
   }
 
+  /**
+   * Forgets whether a project's key pays, after the project changed hands: its
+   * next admission learns the new owner's plan. A project's id carries the start
+   * of its key's digest.
+   */
+  forgetPaid(projectId: string) {
+    const prefix = projectId.slice('prj_'.length);
+    for (const digest of this.paidKeys) if (digest.startsWith(prefix)) this.paidKeys.delete(digest);
+  }
+
   /** Remembers whether the key's owner pays, for the synchronous proxy check. */
   noteProxy(key: string, standing: Standing) {
     const digest = this.deps.keyDigest(key);

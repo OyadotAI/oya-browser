@@ -27,7 +27,15 @@ import {
   type PersonaRepository,
 } from '../modules/personas/index.ts';
 import { createBilling } from '../modules/billing/index.ts';
-import { claimUrl, getKeyOwner, isUnclaimedAgentKey, keyDigest, keysOf } from '../modules/auth/service.ts';
+import {
+  OWNER_CACHE_TTL_MS,
+  claimUrl,
+  getKeyOwner,
+  isUnclaimedAgentKey,
+  keyDigest,
+  keysOf,
+  ownerOfDigest,
+} from '../modules/auth/service.ts';
 import { registry } from '../modules/browsers/registry.ts';
 import { SERVER_RUN } from '../modules/browsers/connection/constants.ts';
 import { consoleUrl } from '../modules/slack/service.ts';
@@ -129,6 +137,7 @@ export function createContainer() {
   const personas = personaService(groupTable);
   personas.startAutosave();
   setUnexpectedReporter(reportUnexpected);
+  usage.setOwnerResolver(ownerOfDigest, OWNER_CACHE_TTL_MS);
   return { personas, groups: groupService(groupTable, personas), ...accountServices(personas) };
 }
 

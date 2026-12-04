@@ -125,8 +125,13 @@ export function answerFor(err: unknown, req: Asked): Answer {
   return err instanceof HttpError ? answerForHttp(err) : answerForUnexpected(err, req);
 }
 
-/** Writes an error's answer to `res`, for validators that answer directly. */
+/**
+ * Writes an error's answer to `res`, for validators that answer directly. An
+ * error carrying `retryAfter` (seconds) also sets the Retry-After header, so
+ * clients and proxies that honour it wait without parsing the body.
+ */
 export function sendError(res, err: unknown, req = res.req ?? {}) {
   const { status, body } = answerFor(err, req);
+  if (typeof body.retryAfter === 'number') res.set('Retry-After', String(body.retryAfter));
   return res.status(status).json(body);
 }

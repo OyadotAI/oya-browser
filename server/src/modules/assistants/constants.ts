@@ -55,8 +55,16 @@ export const REPLY_DRAIN_MS = 20_000;
 export const LOOKUP_MS = 55_000;
 /** Allow the managed browser to enroll and render its document. */
 export const READY_POLL_MS = 350;
+/** Gap between reads of a page that is still filling in. */
+export const SETTLE_POLL_MS = 1_000;
+/** A page whose text has not changed for this long has finished rendering. */
+export const SETTLE_QUIET_MS = 5_000;
+/** Shorter text than this is likely a shell still waiting for its booking widget or timetable. */
+export const THIN_PAGE_CHARS = 1_500;
+/** The longest a read waits for a thin or ever-changing page before taking what is there. */
+export const SETTLE_MAX_MS = 16_000;
 /** Keep evidence within a short-message model budget. */
-export const PAGE_CHARS = 12_000;
+export const PAGE_CHARS = 20_000;
 
 /** Model IDs the self-host operator explicitly permits on their shared provider credential. */
 export const localModels = () => (process.env.OYA_ASSISTANTS_LOCAL_MODELS || '').split(',').map((id) => id.trim());
@@ -93,14 +101,19 @@ export const CATALOG_PER_WINDOW = 90;
 /** Model tool rounds in one reply: search the directory, read venue pages, then one more look before answering. */
 export const TOOL_ROUNDS = 3;
 /** Distinct public pages one reply may read, enough for the two or three options a contact is offered. */
-export const TURN_READS = 3;
+export const TURN_READS = 6;
 /** Time kept back from the reply deadline for the model calls inside a read and the final tool-free answer. */
 export const SYNTHESIS_MS = 40_000;
 /** Browser visits one read can make: the page itself and the one link followed from it. */
-export const READ_HOPS = 2;
+export const READ_HOPS = 1;
 /** The window browser lookups are counted over, matching the hourly sandbox quota they draw on. */
 export const LOOKUP_WINDOW_MS = 3_600_000;
 /** Governed browsers one contact may start per hour: ten fully read replies, so no contact can drain a project. */
 export const CONTACT_LOOKUPS_PER_HOUR = 60;
 /** Governed browsers one project's assistants may start per hour, kept under the default hourly sandbox quota (500). */
 export const PROJECT_LOOKUPS_PER_HOUR = 400;
+
+/** The reactions an assistant may put on a contact's message: the handful a person uses, so a model cannot send an odd or unkind one. */
+export const REACTIONS = ['👍', '❤️', '🔥', '😂', '🙏', '🎉'];
+/** Longest text read between the brackets of a reaction marker. */
+export const REACTION_MARK_CHARS = 16;

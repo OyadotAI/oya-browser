@@ -159,6 +159,7 @@ export interface Found {
   profile: {
     /** Their user id. */ id: string;
     /** Their email. */ email: string;
+    /** Their name, when they gave one. */ display_name?: string | null;
   };
   /** Their plan and period. */
   standing: {
@@ -176,6 +177,18 @@ export interface Found {
   grants?: Grant[];
   /** Their keys. */
   keys: KeyShown[];
+  /** The live projects they own. */
+  projects?: OwnedProject[];
+}
+
+/** A project the person owns, as the admin lookup shows it. */
+export interface OwnedProject {
+  /** Its id. */ id: string;
+  /** Its name. */ name: string;
+  /** When it was made, ISO, or null on old rows. */ created_at: string | null;
+  /** Outside accounts its key has connected, by name. */ connected: string[];
+  /** Whether an Oya app on someone's own machine is connected now, which blocks a transfer. */ desktop_connected: boolean;
+  /** When the owner's transfer code stops working, while one is out. */ pending_transfer_expires_at: string | null;
 }
 
 /** Date labels include both completed dates and exclusive timestamp ends. */

@@ -26,12 +26,14 @@ export function fail(c: PickerContext, e: unknown, project: Project | null = nul
 /** Opens a panel (null is the list) for `project`, clearing what the last one left behind. */
 export function show(c: PickerContext, next: Form | null, project: Project | null = null) {
   const name = next === 'rename' ? project?.name || '' : '';
-  c.patch({ form: next, target: project, name, secret: '', revealedKey: '', error: '', restore: null, copied: false });
+  const cleared = { secret: '', revealedKey: '', error: '', restore: null, copied: false, offer: null, preview: null };
+  c.patch({ form: next, target: project, name, ...cleared });
 }
 
 /** Closes the popover, resets it and hands focus back to the switcher button. */
 export function close(c: PickerContext) {
   c.patch({ open: false, form: null, target: null, revealedKey: '', secret: '', error: '', restore: null, query: '' });
+  c.patch({ offer: null, preview: null });
   c.focusTrigger();
 }
 

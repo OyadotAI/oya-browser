@@ -98,3 +98,28 @@ describe('consoleAccess', () => {
     await assert.rejects(consoleAccess(owner, projectId(A)), { status: 404 });
   });
 });
+
+describe('adminProjects', () => {
+  it('lists the live projects the person owns, flagging a connected desktop and a pending code, never the code or key', async () => {
+    const { adminProjects } = await import('../../../../../src/modules/control/http/projects.ts');
+    const { putRow } = await import('../../../support/control.ts');
+    const until = Date.now() + 60_000;
+    await patchRow(control(), 'project', projectId(A), { pendingTransfer: { id: 'code-hash', expiresAt: until } });
+    const desktop = { id: `s-${n}`, project: projectId(A), provider: 'oya-desktop', state: 'ready', managed: false };
+    await putRow(control(), 'session', desktop.id, desktop);
+    const [entry] = await adminProjects(owner, () => ['OpenAI']);
+    assert.deepEqual(
+      { ...entry, created_at: typeof entry.created_at },
+      {
+        id: projectId(A),
+        name: 'Acme',
+        created_at: 'string',
+        connected: ['OpenAI'],
+        desktop_connected: true,
+        pending_transfer_expires_at: new Date(until).toISOString(),
+      },
+    );
+    assert.equal(JSON.stringify(entry).includes('code-hash'), false);
+    assert.deepEqual(await adminProjects('nobody', () => []), []);
+  });
+});

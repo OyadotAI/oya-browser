@@ -20,39 +20,128 @@ import {
   noteAgentKey,
   uncacheKey,
 } from './keys.ts';
-import { API_KEY_MAX_DAYS, DAY_MS, MAX_KEY_DAYS, MAX_PROJECT_NAME, MIN_KEY_DAYS } from './constants.ts';
+import {
+  API_KEY_MAX_DAYS,
+  DAY_MS,
+  MAX_KEY_DAYS,
+  MAX_PROJECT_NAME,
+  MIN_KEY_DAYS,
+  OWNER_CACHE_TTL_MS,
+  OWNER_RETRY_AFTER_S,
+  MS_PER_SECOND,
+  PROJECT_DIGEST_FROM,
+} from './constants.ts';
 
 /** What a new project is called until its key's label names it. */
 const DEFAULT_PROJECT_NAME = /^Project [0-9a-f]{6}$/;
 
-/**
- * Resolve the account that owns an API key, or null for keys with no account
- * (env API_KEYS admin keys, the fleet token, or an unknown key).
- * Cached, this sits on the chat request path.
- */
-const ownerCache = new Map();
+/** A cached owner and when it was read, so an entry older than OWNER_CACHE_TTL_MS is read again. */
+interface CachedOwner {
+  /** The owning user's id. */
+  owner: string;
+  /** When it was read, in ms. */
+  at: number;
+}
 
-/** The user id that owns a key, or null for env keys, the fleet token and unknown keys. Hits are cached. */
+/**
+ * Key digest to its owner, so the chat path does not read storage every request.
+ * By digest, never the raw key. Entries expire: a project's owner can change
+ * (a transfer), and another replica's change reaches this one by broadcast, or
+ * at the latest when the entry expires.
+ */
+const ownerCache = new Map<string, CachedOwner>();
+
+/**
+ * Bumped by every invalidation. A lookup that started before one does not
+ * cache its answer, which may be the owner just replaced.
+ */
+let generation = 0;
+
+/** The user id that owns a key, or null for env keys, the fleet token and unknown keys. Fresh hits are cached. */
 export async function getKeyOwner(key) {
   if (!key || isEnvKey(key) || isFleetToken(key)) return null;
-  if (ownerCache.has(key)) return ownerCache.get(key);
-  return lookupOwner(key);
+  const digest = keyDigest(key);
+  const cached = ownerCache.get(digest);
+  if (cached && Date.now() - cached.at < OWNER_CACHE_TTL_MS) return cached.owner;
+  return lookupOwner(digest, cached);
 }
 
-/** Reads a key's owner from storage and caches a hit; a failure is logged and means no owner. */
-async function lookupOwner(key) {
-  try {
-    const owner = (await ownerRow(keyDigest(key)))?.user_id || null;
-    // Only cache a hit. Caching null would pin a key registered on another
-    // instance to "no account" for the life of the process, silently falling
-    // back to the server-wide OpenAI config.
-    if (owner) ownerCache.set(key, owner);
-    return owner;
-  } catch (e) {
-    console.error('[auth] Failed to resolve key owner:', e.message);
-    return null;
-  }
+/**
+ * Reads a key's owner from storage and caches a hit. A failed read answers the
+ * expired entry when there is one, and otherwise throws OwnerUnavailable rather
+ * than null: null means "nobody owns this key", and admission treated a
+ * swallowed failure that way, letting browsers and agent steps run with no plan
+ * check and no one billed.
+ */
+async function lookupOwner(digest: string, stale?: CachedOwner) {
+  const started = generation;
+  const read = await ownerOfDigest(digest).then(
+    (owner) => ({ owner, fresh: true }),
+    (err) => ({ owner: staleOr(err, stale), fresh: false }),
+  );
+  // Only cache a fresh hit. Caching null would pin a key registered on another
+  // instance to "no account" for the life of the process, silently falling
+  // back to the server-wide OpenAI config.
+  if (read.fresh && started === generation) keepFresh(digest, read.owner);
+  return read.owner;
 }
+
+/**
+ * Caches a fresh owner, or drops the entry when the key has none any more (deleted
+ * on another replica), so a later outage never serves the owner of a deleted key.
+ */
+function keepFresh(digest: string, owner: string | null) {
+  if (owner) ownerCache.set(digest, { owner, at: Date.now() });
+  else ownerCache.delete(digest);
+}
+
+/** The expired owner when storage could not be read and there is one; otherwise the error stands. */
+function staleOr(err: unknown, stale?: CachedOwner): string {
+  if (!stale || !isOwnerUnavailable(err)) throw err;
+  console.warn('[auth] serving an expired key owner while storage cannot be read');
+  // Back off: read again in OWNER_RETRY_AFTER_S, not on every request, so an outage does not stall the chat path.
+  stale.at = Date.now() - OWNER_CACHE_TTL_MS + OWNER_RETRY_AFTER_S * MS_PER_SECOND;
+  return stale.owner;
+}
+
+/** The user id that owns a key digest, or null; throws OwnerUnavailable when storage cannot be read. Never cached. */
+export async function ownerOfDigest(digest: string): Promise<string | null> {
+  return (await ownerRow(digest))?.user_id || null;
+}
+
+/**
+ * Forgets the cached owner of a project's key, here and in every lookup still in
+ * flight, after the project changed hands. A project's id carries the start of
+ * its key's digest, so no key is needed to find the entry.
+ */
+export function forgetOwner(projectId: string) {
+  generation++;
+  const prefix = projectId.slice(PROJECT_DIGEST_FROM);
+  for (const digest of ownerCache.keys()) if (digest.startsWith(prefix)) ownerCache.delete(digest);
+}
+
+/**
+ * Marks every cached owner as expired, after changes may have been missed (the
+ * broadcast listener was down). Expired, not deleted: if storage is still down,
+ * each lookup can serve the owner it had rather than answering 503.
+ */
+export function expireOwners() {
+  generation++;
+  for (const [digest, cached] of ownerCache) ownerCache.set(digest, { ...cached, at: 0 });
+}
+
+/** The code an owner lookup that could not reach storage answers with, for callers that tolerate it. */
+export const OWNER_UNAVAILABLE = 'owner_unavailable';
+
+/** A 503 saying the key's owner could not be read just now: worth retrying, never the same as "no owner". */
+export const ownerUnavailable = () =>
+  new HttpError(Status.UNAVAILABLE, 'Could not look up who owns this key just now. Try again shortly.', {
+    code: OWNER_UNAVAILABLE,
+    retryAfter: OWNER_RETRY_AFTER_S,
+  });
+
+/** Whether `err` is an owner lookup that could not reach storage, which some callers answer as "no owner" on purpose. */
+export const isOwnerUnavailable = (err: unknown) => (err as HttpError)?.code === OWNER_UNAVAILABLE;
 
 /**
  * Who registered a key, for naming it in product events. Unlike getKeyOwner it
@@ -63,9 +152,18 @@ export async function registeredOwner(key) {
   return (await ownerRow(keyDigest(key)))?.user_id || null;
 }
 
-/** The api_keys row for a digest (its user_id, and agent_email for a key an agent made), or null. */
+/**
+ * The api_keys row for a digest (its user_id, and agent_email for a key an agent
+ * made), or null. A storage failure is logged and becomes OwnerUnavailable, so
+ * every reader answers a 503 rather than a bare 500 or, worse, "no owner".
+ */
 async function ownerRow(digest) {
-  return findKey(digest);
+  try {
+    return await findKey(digest);
+  } catch (e) {
+    console.error('[auth] Failed to read a key’s owner:', e.message);
+    throw ownerUnavailable();
+  }
 }
 
 /** A key's api_keys row: digest, display prefix and project, never the key. */
@@ -195,7 +293,7 @@ async function insertKeyRow(key, userId, label, expiresAt) {
 /** Caches the digest with its expiry, and the owner when there is one. */
 function remember(key, digest, userId, expiresAt: string | null = null) {
   cacheKey(digest, expiresAt);
-  if (userId) ownerCache.set(key, userId);
+  if (userId) ownerCache.set(digest, { owner: userId, at: Date.now() });
 }
 
 /**
@@ -263,7 +361,8 @@ function announceRevoked(digest: string) {
 export async function deleteApiKey(id, userId) {
   if (!(await deleteKey(id, userId))) throw new HttpError(Status.NOT_FOUND, 'Key not found');
   uncacheKey(id);
-  for (const [key, owner] of ownerCache) if (owner === userId && keyDigest(key) === id) ownerCache.delete(key);
+  generation++; // a lookup in flight must not cache the deleted key's owner again
+  ownerCache.delete(id);
   announceRevoked(id);
 }
 

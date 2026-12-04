@@ -62,7 +62,7 @@ function Actions({ c }: PanelProps) {
           className="flex flex-1 items-center justify-center gap-2 rounded-md py-2 text-xs text-text-muted hover:bg-text/5"
         >
           <LogIn className="h-3.5 w-3.5" />
-          Join with invite
+          Join with code
         </button>
         <span className="my-2 w-px bg-border" />
         <button

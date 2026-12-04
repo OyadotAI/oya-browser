@@ -4,7 +4,7 @@ const path = require('node:path');
 const { createRequire } = require('node:module');
 
 /** The reviewed upstream release; upgrades must recheck these compatibility interfaces. */
-const VERSION = '11.0.4';
+const VERSION = '11.0.10';
 /** Identifies the appended adapter so repeated installs cannot wrap the parser twice. */
 const MARKER = '\n/* Oya minimatch compatibility: upstream matching, legacy tooling interfaces. */\n';
 /** Runs inside minimatch's CommonJS module, preserving its ESM implementation unchanged. */

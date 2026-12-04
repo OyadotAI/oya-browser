@@ -6,6 +6,72 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+## [1.0.318](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.318) · 2026-12-03
+
+### Changed
+
+- Maintenance and fixes.
+
+## [1.0.317](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.317) · 2026-12-02
+
+### Fixed
+
+- An assistant's reply that already links the page it recommends no longer ends with the bare addresses of other pages it read.
+
+### Security
+
+- Raised `glob` to 14.0.6 in the server.
+
+## [1.0.316](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.316) · 2026-12-02
+
+### Fixed
+
+- An assistant's reaction marker could reach a contact as visible text when the model left it unclosed. It is now always removed.
+- An assistant that replied only that it would look, and then did nothing, is now pushed to use its tools in the same reply.
+
+### Changed
+
+- Dependency updates for the server, desktop app and root tooling.
+
+## [1.0.315](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.315) · 2026-12-02
+
+### Fixed
+
+- Release 1.0.314 was tagged but never deployed: its dependency audit failed on new advisories. This release ships its changes.
+
+### Security
+
+- Raised `tar` to 8.0.5, `minimatch` to 11.0.10 and `ws` to 8.23.1 to clear high-severity advisories in the server and in the desktop, console and root tooling.
+- An assistant refuses an oversized batch of tool calls, and a repeated read of the same page returns a short note rather than the page again.
+
+## [1.0.314](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.314) · 2026-12-02
+
+### Changed
+
+- A messaging assistant can read up to six web pages in one reply, so it can try more venues when the first few have nothing suitable.
+
+### Fixed
+
+- An assistant waits longer for a web page's timetable or booking widget to arrive, and reads more of a long page, so class times further down are no longer cut off.
+
+## [1.0.313](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.313) · 2026-12-01
+
+### Fixed
+
+- Release 1.0.312 was tagged but never deployed: a desktop test still pinned the old release pipeline conditions. This release ships its changes.
+
+## [1.0.312](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.312) · 2026-12-01
+
+### Changed
+
+- A messaging assistant can react to a contact's WhatsApp message with an emoji (thumbs up, heart, fire, laugh, praying hands or party) when it fits, the way a person does. The console tester shows the reaction on the sent message.
+- Messaging assistants reply as chat text, not markdown: links are written as a name and a plain address, bold uses the chat style, and replies are written the way a person texts.
+
+### Fixed
+
+- An assistant waits for a web page to finish filling in before reading it, so timetables and booking widgets that load late are no longer missed.
+- An assistant follows a link from a page in the same browser instead of starting a second one, which shortens replies that read websites.
+
 ## [1.0.311](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.311) · 2026-12-01
 
 ### Changed

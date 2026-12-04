@@ -43,6 +43,12 @@ import {
 export const fingerprint = (key) =>
   key ? createHash('sha256').update(key).digest('hex').slice(0, FINGERPRINT_HEX_CHARS) : null;
 
+/**
+ * A key's full sha256, the digest api_keys is stored under. It sits here, not
+ * imported from auth, because platform code must not depend on modules.
+ */
+export const keyHash = (key: string) => createHash('sha256').update(String(key)).digest('hex');
+
 /** Where events go when storage cannot keep up: one JSON row per line, chain-linked, for an operator to import. */
 export const OVERFLOW_FILE = dataPath('audit-overflow.jsonl');
 

@@ -16,8 +16,12 @@ import {
   PROJECT_NAME_SUFFIX,
 } from './constants.ts';
 
-/** A project without its sealed key and internal bookkeeping. */
-export const publicProject = ({ key, alerts, recentCloud, ...rest }) => rest;
+/**
+ * A project without its sealed key and internal bookkeeping. A pending transfer
+ * and the post-transfer marker stay hidden too: every member reads this view,
+ * and only the owner is told a transfer is pending.
+ */
+export const publicProject = ({ key, alerts, recentCloud, pendingTransfer, transferPending, ...rest }) => rest;
 
 /** What unsealing fails with when this server's secret cannot open a project's key. */
 const KEY_UNAVAILABLE =

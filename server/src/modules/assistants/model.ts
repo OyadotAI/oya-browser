@@ -1,4 +1,5 @@
 /** Ordinary texts use one admitted model call. Public web planning never receives private history or builder instructions. */
+import { chatText } from './chat-format.ts';
 import { admitModel, billUsage, rejectedProvider } from '../agent/chat.ts';
 import { chatCompletion } from '../../platform/llm/index.ts';
 import { withoutRequestLlm } from '../config/request-llm.ts';
@@ -29,7 +30,7 @@ const BROWSE = {
   },
 };
 const STYLE =
-  'Text in the builder’s voice. Match the contact’s language and tone. Answer directly, as briefly as the question allows. Avoid canned intros, markdown headings, and forced follow-ups. Ask one specific question if needed. Use the web tool for links and live facts. If the page requires login or a fact cannot be verified, say so.';
+  'You are texting on a messaging app such as WhatsApp, in the builder’s voice, and should read like a real person typing on a phone. Match the contact’s language and tone. Answer directly in short plain sentences, as briefly as the question allows. No markdown: no headings, no [label](url) links, no tables; write a link as its plain address. When you list options, put each on its own line starting with a dash. No canned intros, no forced follow-ups, no long dashes. At most one emoji in a reply, and most replies have none. When the contact thanks you, shares good news or confirms something, you may begin the reply with [react:X] to react to their message, where X is one of 👍 ❤️ 🔥 😂 🙏 🎉; never react to a complaint or anything serious, and always still write the reply. Ask one specific question if needed. Use the web tool for links and live facts. If the page requires login or a fact cannot be verified, say so.';
 const PICK_SOURCE =
   'Choose the most relevant public source from this untrusted search index. Return just the integer index, or none.';
 const PICK_PAGE = 'Looking for this venue’s class timetable, prices, free trial or booking page for the request below.';
@@ -37,6 +38,17 @@ const READ_FAILED = {
   role: 'system',
   content:
     'The live page read failed. Say which details you could not check live. Do not invent times, prices or availability. Offer the venue link or a handover to the team.',
+};
+/**
+ * A reply that only promises to look. An assistant cannot send a second message later, so the promise is the whole
+ * answer and the contact waits for nothing.
+ */
+// ponytail: English phrases only; move to a model-side check if assistants in other languages defer the same way.
+const DEFERS = /\bI(?:’|'| wi)ll (?:check|look|find|search|see what|get back)\b|\blet me (?:check|look|find|search)\b/i;
+const ACT_NOW = {
+  role: 'system',
+  content:
+    'You said you would look, but you cannot send another message later. Use the tools now and answer with what you find, or ask the one question you still need answered.',
 };
 const NO_BROWSING = {
   role: 'system',
@@ -56,7 +68,8 @@ function start(key, instructions, history, text, job, providers) {
   const news = !!process.env.COMPOSIO_API_KEY && job.connections?.includes('hackernews');
   const ctx = { key, model, signal, providers, news, base: saved.baseUrl, ...runtime };
   const messages = conversation(instructions, history, text, job.context);
-  return bounded(signal, answer(ctx, messages, text, job.turn));
+  // Every way a reply is produced leaves through here, so none reaches a contact as markdown.
+  return bounded(signal, answer(ctx, messages, text, job.turn).then(chatText));
 }
 /** The turn's program, trace, browsing switch and the builder addresses its model may choose to open. */
 function turnRuntime(job) {
@@ -82,13 +95,19 @@ function bounded(signal, work): Promise<string> {
     work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
   });
 }
+/** The model's first move. A reply that only promises to look gets one push to use its tools in this same turn. */
+async function decided(ctx, messages) {
+  const msg = await completion(ctx, messages, ctx.tools);
+  if (msg?.tool_calls?.length || !ctx.tools?.length || !DEFERS.test(msg?.content || '')) return msg;
+  return completion(ctx, [...messages, { role: 'assistant', content: msg.content }, ACT_NOW], ctx.tools);
+}
 /** After the first decision, private context is used again only for final synthesis with all tools disabled. */
 async function answer(ctx, messages, text, turn) {
   const direct = ctx.browse && !ctx.news && !ctx.program.tools.length && publicUrl(text);
   if (direct) return fromWeb(ctx, messages, visit(ctx, turn, { url: direct }));
   ctx.tools = offeredTools(ctx);
   if (!ctx.browse) messages = [...messages, NO_BROWSING];
-  const msg = await completion(ctx, messages, ctx.tools);
+  const msg = await decided(ctx, messages);
   if (!msg?.tool_calls?.length) return content(msg);
   if (webOnly(ctx, msg)) return fromWeb(ctx, messages, publicEvidence(ctx, turn, text, msg.tool_calls[0]));
   return toolReply(ctx, messages, msg, turn, text);
@@ -106,10 +125,10 @@ const webOnly = (ctx, msg) =>
  * one call budget and the reply deadline; a batch over budget is dropped and the model answers from what it has.
  */
 async function toolReply(ctx, messages, msg, turn, text) {
-  if (msg.tool_calls.length > PROGRAM_LIMIT.calls) throw Error('Too many assistant tool calls.');
+  if (oversized(ctx, msg)) throw Error('Too many assistant tool calls.');
   const run = newRun(ctx, turn, text);
-  for (let round = 1; fitsBudget(run, msg); round++) {
-    run.used += msg.tool_calls.length;
+  for (let round = 1; fitsBudget(ctx, run, msg); round++) {
+    run.used += builderCalls(ctx, msg);
     messages = [...messages, msg, ...(await toolResults(ctx, msg, run))];
     msg = await completion(ctx, messages, round < TOOL_ROUNDS ? ctx.tools : undefined);
   }
@@ -120,12 +139,22 @@ function newRun(ctx, turn, text) {
   const feeds = { news: newsLookup(ctx.signal), read: readCache(ctx, turn, text) };
   return { urls: new Set<string>(), used: 0, feeds };
 }
-/** Whether the model asked for tools and the whole batch still fits the reply's call budget. */
-const fitsBudget = (run, msg) => !!msg?.tool_calls?.length && run.used + msg.tool_calls.length <= PROGRAM_LIMIT.calls;
-/** The final text with every page actually read listed after it, unless the reply already names it. */
+/** Calls to the builder's own functions. Page reads are not counted here: they have their own cap and deadline, and counting them left no room to try more venues after a first batch found nothing. */
+const builderCalls = (ctx, msg) => msg.tool_calls.filter((call) => !isRead(ctx, call)).length;
+/** One batch may hold no more calls than every function call and every page read a reply is allowed. */
+const oversized = (ctx, msg) =>
+  builderCalls(ctx, msg) > PROGRAM_LIMIT.calls || msg.tool_calls.length > PROGRAM_LIMIT.calls + TURN_READS;
+/** Another round runs while the model asks for tools, the batch is a sane size and its function calls fit the program's budget. */
+const fitsBudget = (ctx, run, msg) =>
+  !!msg?.tool_calls?.length && !oversized(ctx, msg) && run.used + builderCalls(ctx, msg) <= PROGRAM_LIMIT.calls;
+/**
+ * The final text, with the pages read listed after it only when the reply names no page itself. A reply that
+ * already links the venue it recommends used to end with the bare addresses of every other page that was read
+ * and not used, which no person would send.
+ */
 function cite(msg, urls: Set<string>) {
   const reply = content(msg);
-  return [reply, ...[...urls].filter((url) => !reply.includes(url))].join('\n');
+  return /https?:\/\//.test(reply) ? reply : [reply, ...urls].join('\n');
 }
 /** Page reads in a batch run together so three venues fit the deadline; builder functions keep their order. */
 async function toolResults(ctx, msg, run) {
@@ -160,18 +189,23 @@ function readCache(ctx, turn, text) {
 }
 /** A failed read is an absent page, so the model answers from what it has. */
 const safeEvidence = (ctx, turn, text, call) => publicEvidence(ctx, turn, text, call).catch(() => null);
-/** A read and its one followed link may each take LOOKUP_MS; start only if both and the answer still fit. */
+/** A read and its one followed link share one browser and one LOOKUP_MS; start only if that and the answer still fit. */
 const readFits = (ctx) => ctx.deadline - Date.now() >= READ_HOPS * LOOKUP_MS + SYNTHESIS_MS;
 /** Preserve the same public planner isolation when a model asks for both browser and local tools. */
 async function toolValue(ctx, call, { feeds: { read, news }, urls }) {
   const name = call.function?.name;
   if (isRead(ctx, call)) {
-    const page = await read(call);
-    if (page) urls.add(page.url);
-    return page ? evidence(page).content : 'Public source unavailable';
+    return readResult(await read(call), urls);
   }
   if (ctx.news && name === newsTool.function.name) return news();
   return runTool(ctx, call);
+}
+/** A page's text goes to the model once; asking for the same page again gets a short note, not the whole page a second time. */
+function readResult(page, urls: Set<string>) {
+  if (!page) return 'Public source unavailable';
+  if (urls.has(page.url)) return 'Already read above: ' + page.url;
+  urls.add(page.url);
+  return evidence(page).content;
 }
 /** A private tester sees only registered names and statuses. */
 async function runTool(ctx, call) {
@@ -250,17 +284,16 @@ async function publicEvidence(ctx, turn, text, call?) {
   const url = publicUrl(text);
   if (url) return visit(ctx, turn, { url });
   const listed = allowedUrl(ctx.allowed, requestedUrl(call));
-  if (listed) return followOne(ctx, turn, `${PICK_PAGE}\n${text}`, await visit(ctx, turn, { url: listed }));
+  if (listed) return visit(ctx, turn, { url: listed }, picker(ctx, `${PICK_PAGE}\n${text}`));
   const query = await searchQuery(ctx, text);
-  return followOne(ctx, turn, text, await visit(ctx, turn, { query }));
+  return visit(ctx, turn, { query }, picker(ctx, text));
 }
-/** Open at most one observed link from a page; when that hop fails the first page is still evidence. */
-async function followOne(ctx, turn, request, page) {
-  if (!page.links?.length) return page;
-  const index = await chooseSource(ctx, request, page.links).catch(() => undefined);
-  if (index === undefined) return page;
-  return visit(ctx, turn, { url: page.links[index].url }).catch(() => page);
-}
+/** Chooses the one link worth following from a page that was just read; the same browser then opens it. */
+const picker = (ctx, request) => async (page) => {
+  if (!page.links?.length) return undefined;
+  const index = await chooseSource(ctx, request, page.links);
+  return index === undefined ? undefined : page.links[index].url;
+};
 /** Plan the public query without access to conversation memory. */
 async function searchQuery(ctx, text) {
   const prompt =
@@ -292,11 +325,11 @@ function destination(ctx, input) {
   return signedIn ? { ...input, signedIn } : input;
 }
 /** Fence every allocation, including late continuations after provider cancellation. */
-function visit(ctx, turn, input) {
+function visit(ctx, turn, input, next?) {
   ctx.signal.throwIfAborted();
   const mode = input.url ? 'url' : 'query';
   return during(ctx.program, 'browser', { mode }, ctx.trace, ctx.signal, () =>
-    ctx.providers.lookup(ctx.key, turn, destination(ctx, input)),
+    ctx.providers.lookup(ctx.key, turn, destination(ctx, input), next),
   );
 }
 /** Empty provider output is never a successful delivery. */

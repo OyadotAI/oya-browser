@@ -9,17 +9,18 @@ import { permits } from './policy.ts';
 import { current } from './store.ts';
 
 /** Enqueue the reply in the same transaction as memory and the completed turn. */
-export async function outbox(tx, turn, reply, observeDelivery = false) {
+export async function outbox(tx, turn, reply, observeDelivery = false, reaction?) {
   if (turn.channel !== 'whatsapp' || !reply || !turn.address) return;
   const sequence = await nextSequence(tx, turn);
   if (!sequence) return;
   const value = pack('wa-reply', turn, reply);
-  writeDelivery(tx, deliveryOrigin(turn), sequence, value, observeDelivery);
+  const origin = { ...deliveryOrigin(turn), ...(reaction && { reaction: pack('wa-reaction', turn, reaction) }) };
+  writeDelivery(tx, origin, sequence, value, observeDelivery);
   return true;
 }
 /** Carry only routing fields and the sealed identity into the pending delivery. */
-function deliveryOrigin({ id, project, assistant, generation, senderPhone, address, calendarFence }) {
-  return { id, project, assistant, generation, senderPhone, address, calendarFence };
+function deliveryOrigin({ id, project, assistant, generation, senderPhone, address, inbound, calendarFence }) {
+  return { id, project, assistant, generation, senderPhone, address, inbound, calendarFence };
 }
 /** Use a stable provider message ID across local acknowledgement recovery. */
 function writeDelivery(tx, origin, sequence, value, observeDelivery) {
@@ -60,12 +61,23 @@ async function deliver(d, socket, id) {
 /** Capture transport failure independently of ciphertext and receipt handling. */
 async function send(d, socket, row) {
   const jid = unpack('wa-address', { ...row, value: row.address });
+  await react(socket, row, jid).catch(() => {});
   return socket
     .sendMessage(jid, { text: unpack('wa-reply', row) }, { messageId: row.providerId })
     .catch(async (error) => {
       await uncertain(d, row);
       throw error;
     });
+}
+/**
+ * React to the contact's own message just before the words go out, as a person does. It is a courtesy: a failure
+ * is swallowed by the caller and it is never retried, so it cannot hold back or fail the reply.
+ */
+async function react(socket, row, jid) {
+  if (!row.inbound || !row.reaction) return;
+  const id = unpack('wa-inbound', { ...row, value: row.inbound });
+  const text = unpack('wa-reaction', { ...row, value: row.reaction });
+  await socket.sendMessage(jid, { react: { text, key: { remoteJid: jid, fromMe: false, id } } });
 }
 /** Preserve an uncertain state when no transport receipt arrived. */
 async function submitted(d, id, row, providerId) {

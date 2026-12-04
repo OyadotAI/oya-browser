@@ -15,6 +15,7 @@ import { isUnclaimedAgentKey } from '../auth/service.ts';
 import { analysisText } from '../agent/element-index.ts';
 import { ROUTINE_SELF_URL } from '../routines/constants.ts';
 import { LOOKUP_MS, PAGE_CHARS, READY_POLL_MS, SEARCH_LINKS } from './constants.ts';
+import { SETTLE_MAX_MS, SETTLE_POLL_MS, SETTLE_QUIET_MS, THIN_PAGE_CHARS } from './constants.ts';
 import { admitLookup } from './lookup-admission.ts';
 
 /** Reject credentials, ports and private destinations before any browser is provisioned. */
@@ -122,8 +123,24 @@ async function connected(key, row) {
 /** Return only rendered text and the URL actually observed by Oya. */
 async function read(key, row, url) {
   await connected(key, row);
+  return open(key, row, url);
+}
+/** Load one address in the turn's browser and read it once it has settled. */
+async function open(key, row, url) {
   await command(key, row, 'navigate', { url: url.href });
   return rendered(key, row, url);
+}
+/**
+ * Read the one link the caller picks from the first page in the same browser: starting a second browser for it
+ * doubled the wait. A signed-in profile never follows, because the contact's words steer which link is picked.
+ */
+async function followed(key, row, page, next) {
+  if (!next || !isPublicPersona(row.persona)) return page;
+  const chosen = await Promise.resolve(next(page)).catch(() => undefined);
+  if (!chosen) return page;
+  return destination({ url: chosen })
+    .then((url) => open(key, row, url))
+    .catch(() => page);
 }
 /** The observed page is the requested host on a standard port: a redirect to another host or to a service port is never read. */
 function onSite(observed, url) {
@@ -131,15 +148,27 @@ function onSite(observed, url) {
   const seen = new URL(observed);
   return seen.hostname === url.hostname && !seen.port;
 }
-/** Wait for the requested host's document instead of returning a previous page. */
+/**
+ * Wait for the requested host's document, then for it to stop filling in: venue timetables and booking widgets
+ * arrive seconds after the page shell, and a read taken at first paint saw a heading and no class times.
+ */
 async function rendered(key, row, url) {
+  const seen = { size: -1, changed: 0, first: 0 };
   for (;;) {
     const data = await command(key, row, 'analyze', { format: 'markdown' });
-    if (onSite(data?.url, url) && (data.markdown?.trim() || data.blocks?.length)) {
-      return { url: data.url, text: analysisText(data).slice(0, PAGE_CHARS), links: sourceLinks(data) };
-    }
-    await pause(READY_POLL_MS);
+    const here = onSite(data?.url, url) && (data.markdown?.trim() || data.blocks?.length);
+    if (here && settled(seen, analysisText(data).length)) return pageOf(data);
+    await pause(here ? SETTLE_POLL_MS : READY_POLL_MS);
   }
+}
+/** What a read returns: bounded text, the observed address and the links offered for one follow. */
+const pageOf = (data) => ({ url: data.url, text: analysisText(data).slice(0, PAGE_CHARS), links: sourceLinks(data) });
+/** Settled is unchanged text of a real page's length; a thin or ever-changing page is taken after the longest wait. */
+function settled(seen, size, now = Date.now()) {
+  seen.first ||= now;
+  if (size !== seen.size) Object.assign(seen, { size, changed: now });
+  const quiet = now - seen.changed >= SETTLE_QUIET_MS && size >= THIN_PAGE_CHARS;
+  return quiet || now - seen.first >= SETTLE_MAX_MS;
 }
 /** Stop the session even on read failure, and leave a durable cleanup record while the profile is occupied. */
 async function retire(key, row) {
@@ -168,20 +197,20 @@ const stillLive = (row) =>
     () => false,
   );
 /** No browser starts unless the assistant actually requests a lookup. */
-export async function lookup(key, turn, input) {
+export async function lookup(key, turn, input, next?) {
   const url = await destination(input);
   await admitLookup(control().store, turn);
   const row = await allocate(key, turn, input);
-  const page = await visit(key, row, url).finally(() => retire(key, row).catch(() => {}));
+  const page = await visit(key, row, url, next).finally(() => retire(key, row).catch(() => {}));
   return isPublicPersona(row.persona) ? page : withoutTokenLinks(page);
 }
 /** A page read signed in offers no link carrying a query or fragment, where a site puts one-time export and share tokens. */
 const withoutTokenLinks = (page) => ({ ...page, links: page.links.filter((link) => !/[?#]/.test(link.url)) });
 /** Only an active turn can provision its temporary browser. */
-async function visit(key, row, url) {
+async function visit(key, row, url, next) {
   await live(row);
   await launch(key, row);
-  return read(key, row, url);
+  return followed(key, row, await read(key, row, url), next);
 }
 
 /** Offer only URLs that were actually present in the public search document. */

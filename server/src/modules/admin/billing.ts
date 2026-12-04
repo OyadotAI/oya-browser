@@ -12,8 +12,8 @@ import {
   MAX_GRANT_STEPS,
 } from './constants.ts';
 
-/** A support adjustment always records why it was made. */
-function reasonOf(value: unknown) {
+/** A support adjustment, or an admin's project transfer, always records why it was made. */
+export function reasonOf(value: unknown) {
   if (typeof value !== 'string' || !value.trim() || value.trim().length > BILLING_REASON_MAX)
     throw invalid('reason', `1–${BILLING_REASON_MAX} characters`, value);
   return value.trim();

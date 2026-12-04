@@ -3,7 +3,7 @@
  * dismissing one early.
  */
 import { useCallback, useState, type Dispatch, type SetStateAction } from 'react';
-import { TOAST_LIFETIME_MS } from './constants';
+import { TOAST_LIFETIME_MS, TOAST_MS_PER_CHAR } from './constants';
 import type { ShowToast, ToastItem, ToastType } from './types';
 
 /** Ids are per page load; toasts from different providers never share one. */
@@ -23,5 +23,8 @@ export function useToasts() {
 /** Adds a toast and schedules its dismissal. */
 function show(setToasts: Dispatch<SetStateAction<ToastItem[]>>, dismiss: (id: number) => void, item: ToastItem) {
   setToasts((prev) => [...prev, item]);
-  setTimeout(() => dismiss(item.id), TOAST_LIFETIME_MS);
+  setTimeout(() => dismiss(item.id), lifetimeOf(item.msg));
 }
+
+/** How long a toast stays: long enough to read its message, never shorter than the default. */
+export const lifetimeOf = (msg: string) => Math.max(TOAST_LIFETIME_MS, msg.length * TOAST_MS_PER_CHAR);

@@ -98,6 +98,8 @@ export const AUDIT_DAY_MS = 86_400_000;
 
 /** Characters of a key fingerprint shown in the usage snapshot. */
 export const USAGE_ACTOR_CHARS = 12;
+/** How many key owners the usage flush reads again at once, leaving the rest of the pool to requests. */
+export const OWNER_REFRESH_BATCH = 5;
 /** How often usage counters are flushed, unless OYA_USAGE_FLUSH_MS says otherwise. */
 export const DEFAULT_USAGE_FLUSH_MS = 60_000;
 

@@ -147,9 +147,19 @@ export class Updater {
     this.setUpdateState({ state: 'error', version: null, message: messageOf(err) });
   }
 
+  /**
+   * One check. With autoDownload on, the result carries the download's own promise, which rejects when the network
+   * drops mid-download. The 'error' event has already reported that, so the promise is held here; left alone it
+   * surfaces as an unhandled rejection.
+   */
+  private async check(autoUpdater: AppUpdater): Promise<void> {
+    const result = await autoUpdater.checkForUpdates();
+    result?.downloadPromise?.catch(() => {});
+  }
+
   /** The first check once the window settles, then one every interval. */
   private schedule(autoUpdater: AppUpdater): void {
-    const check = (): void => void autoUpdater.checkForUpdates().catch(() => {});
+    const check = (): void => void this.check(autoUpdater).catch(() => {});
     setTimeout(check, UPDATE_FIRST_CHECK_MS).unref?.(); // let the first window settle
     setInterval(check, UPDATE_CHECK_INTERVAL_MS).unref?.();
   }
@@ -158,7 +168,7 @@ export class Updater {
   async checkNow(): Promise<UpdateState> {
     if (!this.autoUpdater) return this.state;
     try {
-      await this.autoUpdater.checkForUpdates();
+      await this.check(this.autoUpdater);
     } catch (e) {
       this.setUpdateState({ state: 'error', version: null, message: messageOf(e) });
     }

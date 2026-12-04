@@ -242,17 +242,36 @@ export class PostgresConnection implements Connection {
   }
 }
 
+/** A NOTIFY channel this server listens on, and the only payloads it accepts on it. */
+interface Channel {
+  /** The channel's name, a fixed identifier (never caller input: LISTEN cannot take a parameter). */
+  name: string;
+  /** The payload shape accepted; anything else on the channel is ignored. */
+  payload: RegExp;
+}
+/** WhatsApp delivery wakes: an assistant id, or a typing state with its digest. */
+const ASSISTANT_CHANNEL: Channel = {
+  name: 'oya_assistant_delivery',
+  payload: /^(?:[\da-f-]{36}|(?:composing|paused):[\da-f]{64})$/,
+};
+/** A project whose owner changed, so every replica drops what it cached about the old owner. */
+export const OWNER_CHANNEL: Channel = { name: 'oya_owner_changed', payload: /^prj_[\da-f]{24}$/ };
+
 /** A dedicated session receives transient WhatsApp delivery wakes without occupying a shared query-pool slot. */
 export async function assistantListener(url: string, onDevice: (id: string) => void, lost: () => void) {
+  return listen(url, ASSISTANT_CHANNEL, onDevice, lost);
+}
+/** A dedicated session on one channel; `lost` is called when it ends, so the caller can listen again. */
+export async function listen(url: string, channel: Channel, onSignal: (payload: string) => void, lost: () => void) {
   const client = new (await loadPg()).Client(poolOptions(url));
-  wireNotifications(client, onDevice, lost);
-  return subscribe(client);
+  wireNotifications(client, channel, onSignal, lost);
+  return subscribe(client, channel);
 }
 /** Connect before handing the caller an active listener. */
-async function subscribe(client) {
+async function subscribe(client, channel: Channel) {
   try {
     await client.connect();
-    await client.query('LISTEN oya_assistant_delivery');
+    await client.query(`LISTEN ${channel.name}`);
   } catch (e) {
     await client.end().catch(() => {});
     throw e;
@@ -260,23 +279,21 @@ async function subscribe(client) {
   return () => client.end().catch(() => {});
 }
 /** Ignore unrelated messages and let recovery replace a broken listener. */
-function wireNotifications(client, onDevice, lost) {
+function wireNotifications(client, channel: Channel, onSignal, lost) {
   client.on('error', () => {
     void client.end().catch(() => {});
   });
   client.once('end', lost);
   client.on('notification', (msg) => {
-    if (assistantSignal(msg)) onDevice(msg.payload);
+    if (msg.channel === channel.name && channel.payload.test(msg.payload)) onSignal(msg.payload);
   });
-}
-/** Only accept known event types carrying opaque IDs. */
-function assistantSignal(msg) {
-  return (
-    msg.channel === 'oya_assistant_delivery' && /^(?:[\da-f-]{36}|(?:composing|paused):[\da-f]{64})$/.test(msg.payload)
-  );
 }
 /** Fan out only an opaque assistant ID. The owner rechecks its leases before sending. */
 export async function signalAssistantDevice(url: string, id: string) {
+  await signal(url, ASSISTANT_CHANNEL, id);
+}
+/** Sends `payload` to every replica listening on `channel`. Lossy: a replica not listening right now misses it. */
+export async function signal(url: string, channel: Channel, payload: string) {
   const pool = await getPool(url);
-  await pool.query("SELECT pg_notify('oya_assistant_delivery', $1)", [id]);
+  await pool.query('SELECT pg_notify($1, $2)', [channel.name, payload]);
 }

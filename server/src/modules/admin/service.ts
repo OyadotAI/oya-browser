@@ -9,6 +9,8 @@ import { monthStart, standingOf } from '../billing/standing.ts';
 import * as billing from '../billing/repository.ts';
 import { grantsFor, overrideFor } from '../billing/index.ts';
 import { impersonatedUser, keysOf, mintImpersonation } from '../auth/service.ts';
+import { adminProjects } from '../control/membership.ts';
+import { connectedAccounts } from '../config/service.ts';
 import { HttpError } from '../../platform/errors.ts';
 import { Status } from '../../platform/http-status.ts';
 import { audit } from '../../platform/audit.ts';
@@ -127,7 +129,8 @@ async function allowance(id: string, since: string) {
 async function customerResult(profile, subscription, standing, now: number) {
   const keys = (await keysOf(String(profile.id))).map(keyShown);
   const measured = { generated_at: new Date(now).toISOString(), granularity: 'hourly_buckets' };
-  const details = { keys, ...(await allowance(String(profile.id), standing.since)), ...measured };
+  const projects = await adminProjects(String(profile.id), connectedAccounts);
+  const details = { keys, projects, ...(await allowance(String(profile.id), standing.since)), ...measured };
   return { profile, standing, subscription, ...details };
 }
 

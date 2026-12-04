@@ -12,6 +12,7 @@ import { setPlan, grant } from './billing.ts';
 import { HttpError } from '../../platform/errors.ts';
 import { ADMIN_OVERVIEW_VERSION } from './constants.ts';
 import { revenue } from './revenue.ts';
+import { adminTransfer, type Moved, type OwnerChanged } from './transfer.ts';
 
 /** The admin routes, mounted on the API router. */
 export const router = Router({ caseSensitive: true });
@@ -86,3 +87,34 @@ router.post('/admin/users/:id/grants', ...guard, async (req, res) => {
   auditBilling(req, 'admin.billing.grant', result);
   res.json(result);
 });
+
+/** Records an admin's transfer: who did it, the project, and from, to and why. */
+function auditTransfer(req, { project, from, to, reason }: Moved) {
+  const subject = { actorUser: req.user.id, targetType: 'project', targetId: project };
+  audit({ action: 'admin.project.transfer', ...subject, meta: { from, to, reason }, req });
+}
+
+/** Records a refused transfer too, so probing and repeated tries leave a trace; then lets the refusal answer. */
+function auditRefused(req, e): never {
+  const { fromUserId: from, toUserId: to } = req.body || {};
+  const subject = { actorUser: req.user.id, targetType: 'project', targetId: req.params.id };
+  audit({ action: 'admin.project.transfer', outcome: 'refused', ...subject, meta: { from, to, code: e.code }, req });
+  throw e;
+}
+
+/**
+ * The admin's project transfer route, built by the composition root with what it
+ * needs from outside the module: dropping every replica's cached owner.
+ * POST /admin/projects/:id/transfer { fromUserId, toUserId, reason } moves the
+ * project for support and answers { project, name }; audited with who, from, to and why.
+ */
+export function transferRoutes(ownerChanged: OwnerChanged) {
+  const routes = Router({ caseSensitive: true });
+  routes.post('/admin/projects/:id/transfer', ...guard, async (req, res) => {
+    const asked = adminTransfer(ownerChanged, req.params.id, req.body || {}, req.user.id);
+    const moved = await asked.catch((e) => auditRefused(req, e));
+    auditTransfer(req, moved);
+    res.set('Cache-Control', 'no-store').json({ project: moved.project, name: moved.name });
+  });
+  return routes;
+}

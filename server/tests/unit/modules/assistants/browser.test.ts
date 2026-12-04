@@ -36,13 +36,20 @@ async function turn() {
   await control().store.transact((tx) => tx.put('assistant_turn', row.id, row));
   return row;
 }
-/** The browser's command route, answering a navigate and then the page `analyze` reports. */
-function commands(page) {
-  return mock.method(globalThis, 'fetch', async (_url, init) => {
-    const { action } = JSON.parse(init.body);
-    const data = action === 'analyze' ? page : {};
+/** Enough text that a page counts as fully rendered, not a shell still waiting for its timetable. */
+const BODY = ' class '.repeat(300);
+/** The browser's command route: `pages` are what successive `analyze` calls report, the last one repeating. */
+function commands(...pages) {
+  const navigated = [];
+  const fetched = mock.method(globalThis, 'fetch', async (_url, init) => {
+    const { action, params } = JSON.parse(init.body);
+    if (action === 'navigate') navigated.push(params.url);
+    if (action !== 'analyze') return { ok: true, json: async () => ({ ok: true, data: {} }) };
+    const page = pages.length > 1 ? pages.shift() : pages[0];
+    const data = { ...page, markdown: page.markdown + BODY };
     return { ok: true, json: async () => ({ ok: true, data }) };
   });
+  return Object.assign(fetched, { navigated });
 }
 beforeEach(() => {
   fake = { id: 'fake', ownAccount: () => false, settings: () => ({}), missing: () => [] };
@@ -132,4 +139,32 @@ it('offers no tokenised link from a page that was read signed in', async () => {
     page.links.map((link) => link.url),
     ['https://93.184.216.34/classes'],
   );
+});
+
+it('waits for a page that is still filling in, so a timetable that arrives late is read', async () => {
+  commands(
+    { url: PAGE, markdown: 'TIMETABLE', elements: [] },
+    { url: PAGE, markdown: 'TIMETABLE 18:00 Vinyasa, 10 spots', elements: [] },
+  );
+  const page = await lookup(key, await turn(), { url: PAGE });
+  assert.match(page.text, /18:00 Vinyasa/);
+});
+
+it('opens the one link the caller picks in the same browser', async () => {
+  const timetable = 'https://93.184.216.34/classes';
+  const fetched = commands({ url: PAGE, markdown: 'Home', elements: [{ href: timetable, text: 'Classes' }] });
+  const page = await lookup(key, await turn(), { url: PAGE }, async (first) => first.links[0].url);
+  assert.deepEqual(fetched.navigated, [PAGE, timetable]);
+  assert.equal(fake.create.mock.callCount(), 1);
+  assert.match(page.text, /Home/);
+});
+
+it('never follows a link from a page read on the signed-in profile', async () => {
+  const fetched = commands({
+    url: PAGE,
+    markdown: 'Members',
+    elements: [{ href: PAGE + '/account', text: 'Account' }],
+  });
+  await lookup(key, await profiledTurn(), { url: PAGE, signedIn: true }, async (first) => first.links[0].url);
+  assert.deepEqual(fetched.navigated, [PAGE]);
 });

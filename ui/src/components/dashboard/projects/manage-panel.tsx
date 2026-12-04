@@ -3,11 +3,12 @@
  */
 'use client';
 
-import { Copy, KeyRound, Loader2, Pencil, Trash2 } from 'lucide-react';
-import { copyKey, show } from './actions';
+import { ArrowRightLeft, Copy, KeyRound, Loader2, Pencil, Trash2 } from 'lucide-react';
+import { busyRun, copyKey, show } from './actions';
+import { cancelTransfer } from './transfer';
 import { ACTION_CLASS } from './constants';
 import type { TargetProps } from './types';
-import { expiryText } from './view';
+import { dayText, expiryText } from './view';
 
 /** The key's prefix (with an ellipsis), or the project id when no key is listed, and when a listed key expires. */
 function KeyHint({ c, target }: TargetProps) {
@@ -23,12 +24,45 @@ function KeyHint({ c, target }: TargetProps) {
   );
 }
 
+/** A pending transfer code: until when it works, and the way to cancel it; nothing when there is none. */
+function PendingTransfer({ c, target }: TargetProps) {
+  if (!target.pendingTransfer) return null;
+  return (
+    <p className="mx-3 mb-2 rounded-lg bg-text/4 px-3 py-2.5 text-xs leading-relaxed text-text-muted">
+      Transfer pending. Waiting for the new owner, until {dayText(target.pendingTransfer.expiresAt)}.{' '}
+      <button
+        disabled={c.ui.busy}
+        onClick={() => void busyRun(c, target, () => cancelTransfer(c, target))}
+        className="font-medium text-text underline underline-offset-2"
+      >
+        Cancel transfer
+      </button>
+    </p>
+  );
+}
+
+/** Opens the transfer confirmation; says "New transfer code" while one is pending. */
+function TransferRow({ c, target }: TargetProps) {
+  return (
+    <button
+      disabled={c.ui.busy}
+      aria-label={`Transfer ${target.name}`}
+      onClick={() => show(c, 'transfer', target)}
+      className={`${ACTION_CLASS} text-text-muted hover:text-text`}
+    >
+      <ArrowRightLeft className="h-4 w-4" />
+      {target.pendingTransfer ? 'New transfer code' : 'Transfer project'}
+    </button>
+  );
+}
+
 /** The options for `target`. */
 export default function ManagePanel({ c, target }: TargetProps) {
   const busy = c.ui.busy;
   return (
     <div className="p-2">
       <KeyHint c={c} target={target} />
+      <PendingTransfer c={c} target={target} />
       <button
         data-management-action
         disabled={busy}
@@ -49,6 +83,7 @@ export default function ManagePanel({ c, target }: TargetProps) {
         <Pencil className="h-4 w-4" />
         Rename project
       </button>
+      <TransferRow c={c} target={target} />
       <div className="mx-3 my-2 border-t border-border" />
       <button
         disabled={busy}

@@ -3,7 +3,7 @@
  * project and plan, a member's credential for that member alone, a key nobody
  * owns for no one, and a share link is refused.
  */
-import { describe, it, after } from 'node:test';
+import { describe, it, after, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { Status } from '../../../../src/platform/http-status.ts';
 import { ownDataDir, restoreEnv } from '../../support/data-dir.ts';
@@ -49,6 +49,30 @@ describe('GET /auth/whoami', () => {
     const res = await ask('env-admin-key');
     assert.deepEqual([res.body.email, res.body.name, res.body.plan], [null, null, null]);
     assert.equal(res.body.project.id, projectId('env-admin-key'));
+  });
+
+  it('names nobody, rather than failing, when the key’s owner cannot be read just now', async () => {
+    // A key this process knows but holds no owner for, so whoami has to read storage.
+    const key = generateKey();
+    const { insertKeys } = await import('../../../../src/modules/auth/repository.ts');
+    const { keyDigest } = await import('../../../../src/modules/auth/keys.ts');
+    const row = { key_hash: keyDigest(key), key_prefix: 'k', project: projectId(key), user_id: 'u-slow' };
+    await insertKeys([{ ...row, label: 'Slow', created_at: '2026-01-01' }]);
+    const connection = getConnection();
+    const original = connection.select.bind(connection);
+    let keyReads = 0;
+    // The middleware's own read of the key passes; the owner read after it fails.
+    const select = mock.method(connection, 'select', async (table: string, ...rest: unknown[]) => {
+      if (table === 'api_keys' && ++keyReads > 1) throw new Error('pool exhausted');
+      return original(table, ...rest);
+    });
+    try {
+      const res = await ask(key);
+      assert.equal(res.statusCode, Status.OK, JSON.stringify(res.body));
+      assert.equal(res.body.email, null);
+    } finally {
+      select.mock.restore();
+    }
   });
 
   it("names a member's credential's member, never the project owner", async () => {

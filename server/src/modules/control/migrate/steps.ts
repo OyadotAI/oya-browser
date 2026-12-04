@@ -5,7 +5,7 @@
  */
 import { mkdir, readdir, copyFile, cp } from 'node:fs/promises';
 import { join } from 'node:path';
-import { knownKeys, getKeyOwner, ownedProjects } from '../../auth/service.ts';
+import { knownKeys, getKeyOwner, isOwnerUnavailable, ownedProjects } from '../../auth/service.ts';
 import { getConnection } from '../../../platform/storage/index.ts';
 import { BACKUP_DIR_MODE } from './constants.ts';
 
@@ -30,15 +30,24 @@ export async function backupData(directory, backup) {
     if (!skipped(entry.name)) await backupEntry(entry, directory, backup);
 }
 
-/** Give one key's project the key's owner; returns the mapping entry. */
+/**
+ * Give one key's project the key's owner; returns the mapping entry. An owner that
+ * cannot be read just now is left unset, as before: boot must not fail on one slow read.
+ */
 async function ownKey(service, key) {
   const project = await service.project(key),
-    owner = await getKeyOwner(key);
+    owner = await getKeyOwner(key).catch(noOwnerWhenUnavailable);
   if (owner)
     await service.store.transact(async (tx) => {
       (await tx.get('project', project.id)).ownerUser = owner;
     });
   return { project: project.id, legacyOwner: project.legacyOwner };
+}
+
+/** Answers "no owner" for an owner lookup that could not reach storage; anything else is rethrown. */
+function noOwnerWhenUnavailable(err: unknown): null {
+  if (isOwnerUnavailable(err)) return null;
+  throw err;
 }
 
 /** Give a database key's project its user, unless it already has an owner; returns the mapping entry. */

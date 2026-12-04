@@ -2,7 +2,7 @@
  * Unit tests for the admin routes: every one is behind sign-in and the admin
  * check, and each hands its request to the service.
  */
-import { describe, it, afterEach } from 'node:test';
+import { describe, it, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { ownDataDir } from '../../support/data-dir.ts';
 import { FakeResponse } from '../../support/auth.ts';
@@ -100,4 +100,66 @@ it('serves finance independently behind the same staff guards', async () => {
   const response = await call('get', '/admin/revenue', {});
   assert.equal(response.body.mrr.state, 'not_configured');
   assert.equal(response.body.mrr.values, null);
+});
+
+describe('admin project transfer route', async () => {
+  const { transferRoutes } = await import('../../../../src/modules/admin/routes.ts');
+  const { registerApiKey } = await import('../../../../src/modules/auth/api-keys.ts');
+  const { generateKey } = await import('../../../../src/modules/auth/keys.ts');
+  const { projectId, control } = await import('../../../../src/modules/control/service.ts');
+  const { getConnection } = await import('../../../../src/platform/storage/index.ts');
+  const changed: string[] = [];
+  const [route] = transferRoutes(async (id) => void changed.push(id)).stack.map((l: any) => l.route);
+
+  /** Calls the route's handler as admin-1, past its guards. */
+  async function post(id: string, body: object) {
+    const res = new FakeResponse();
+    await route.stack.at(-1).handle({ user: { id: 'admin-1' }, params: { id }, body, query: {}, headers: {} }, res);
+    return res;
+  }
+
+  it('sits behind sign-in and the admin check, so "Login as" (a customer session) is refused', () => {
+    const handlers = route.stack.map((s) => s.handle);
+    assert.deepEqual(
+      [route.path, handlers[0], handlers[1]],
+      ['/admin/projects/:id/transfer', userAuthMiddleware, adminOnly],
+    );
+  });
+
+  it('needs a reason and both accounts, and a recipient who has an account', async () => {
+    await assert.rejects(post('prj_x', { fromUserId: 'a', toUserId: 'b', reason: ' ' }), { status: 400 });
+    await assert.rejects(post('prj_x', { fromUserId: 'a', toUserId: 'b', reason: 'x'.repeat(501) }), { status: 400 });
+    await assert.rejects(post('prj_x', { toUserId: 'b', reason: 'why' }), { status: 400 });
+    await assert.rejects(post('prj_x', { fromUserId: 'a', toUserId: 'nobody', reason: 'why' }), { status: 404 });
+    const { getConnection } = await import('../../../../src/platform/storage/index.ts');
+    const malformed = mock.method(getConnection(), 'select', async () => {
+      throw Object.assign(new Error('invalid input syntax for type uuid'), { code: '22P02' });
+    });
+    await assert.rejects(post('prj_x', { fromUserId: 'a', toUserId: 'nope', reason: 'why' }), { status: 404 });
+    malformed.mock.restore();
+    await assert.rejects(post('prj_x', { fromUserId: 'a', toUserId: 'admin-1', reason: 'mine' }), {
+      code: 'transfer_to_admin',
+    });
+    const refused = recent({ action: 'admin.project.transfer' }).filter((r) => r.outcome === 'refused');
+    assert.ok(refused.length >= 1, 'refused attempts are audited');
+  });
+
+  it('moves the project and audits who did it, from whom, to whom and why', async () => {
+    await getConnection().upsert('profiles', [
+      { id: 'owner-t', email: 'owner@example.com' },
+      { id: 'new-t', email: 'new@example.com' },
+    ]);
+    const key = generateKey();
+    await registerApiKey(key, 'owner-t', 'Support case');
+    const body = { fromUserId: 'owner-t', toUserId: 'new-t', reason: 'Owner left, ticket 12' };
+    const res = await post(projectId(key), body);
+    assert.deepEqual(res.body, { project: projectId(key), name: 'Support case' });
+    assert.equal((await control().store.get('project', projectId(key))).ownerUser, 'new-t');
+    assert.deepEqual(changed, [projectId(key)]);
+    const [row] = recent({ action: 'admin.project.transfer' });
+    assert.deepEqual(
+      [row.actor_user, row.target_id, row.meta],
+      ['admin-1', projectId(key), { from: 'owner-t', to: 'new-t', reason: body.reason }],
+    );
+  });
 });

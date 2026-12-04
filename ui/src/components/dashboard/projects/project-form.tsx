@@ -16,7 +16,16 @@ import { isRestoring, submitLabel } from './view';
 const INTRO: Record<SubmitForm, (ui: PickerState) => ReactNode> = {
   new: () => 'A home for your browsers, API key, and team.',
   rename: () => 'Choose a name that’s easy to find.',
-  join: () => 'Paste the invitation code shared by your team.',
+  join: () => 'Paste the invitation or transfer code you were sent.',
+  transfer: (ui) => (
+    <>
+      Transfer <strong className="font-medium text-text">{ui.target?.name}</strong> to another account? You get a
+      one-time code to send them. You stay the owner until they accept, then you become an administrator. Log out of the
+      Oya app on every computer that uses this project first: an app that reconnects later joins the new owner’s
+      project.
+      {ui.target?.pendingTransfer && ' This replaces your current code.'}
+    </>
+  ),
   import: (ui) =>
     isRestoring(ui) ? (
       <>
@@ -82,13 +91,13 @@ function SecretField({ c, form }: FormProps) {
   const join = form === 'join';
   return (
     <label className="block space-y-2">
-      <span className="text-xs font-medium text-text">{join ? 'Invitation code' : 'API key'}</span>
+      <span className="text-xs font-medium text-text">{join ? 'Code' : 'API key'}</span>
       <input
         autoFocus={join || isRestoring(c.ui)}
         required
         type={join ? 'text' : 'password'}
         className={`${FIELD_CLASS} font-mono`}
-        placeholder={join ? 'Paste invitation code' : 'Paste your API key'}
+        placeholder={join ? 'Paste the code' : 'Paste your API key'}
         value={c.ui.secret}
         onChange={(e) => c.patch({ secret: e.target.value })}
       />

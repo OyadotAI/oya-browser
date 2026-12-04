@@ -1,3 +1,11 @@
+/** A provider that reads the first page, then opens the link the caller's picker chooses in the same browser. */
+const following = (f, first) => async (_key, _turn, input, next) => {
+  f.pages.push(input);
+  const page = first(input);
+  const url = await Promise.resolve(next?.(page)).catch(() => undefined);
+  if (url) f.pages.push({ url });
+  return url ? { ...page, url } : page;
+};
 /** Exercise one-bubble responses, fresh Oya evidence, and the persisted model selection. */
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
@@ -79,10 +87,7 @@ it('keeps builder and contact memory out of public queries and restricts source 
     { content: 'Open at nine.' },
   ]);
   const url = 'https://observed.test/hours';
-  f.services.lookup = async (_key, _turn, input) => {
-    f.pages.push(input);
-    return { url, text: 'Open at nine', links: [{ url, title: 'Hours' }] };
-  };
+  f.services.lookup = following(f, () => ({ url, text: 'Open at nine', links: [{ url, title: 'Hours' }] }));
   await respond(
     key,
     'builder-secret',
@@ -366,14 +371,11 @@ it('a URL in the current message outranks the model choice', async () => {
 it('follows one observed link from the allowlisted page by index', async () => {
   const f = fake([browse({ url: 'http://www.gbyogabath.co.uk/' }), { content: '1' }, { content: 'Hatha at 14:00.' }]);
   const timetable = 'http://www.gbyogabath.co.uk/timetable';
-  f.services.lookup = async (_key, _turn, input) => {
-    f.pages.push(input);
-    const links = [
-      { url: 'http://www.gbyogabath.co.uk/about', title: 'About' },
-      { url: timetable, title: 'Timetable' },
-    ];
-    return { url: input.url, text: 'Welcome', links };
-  };
+  const links = [
+    { url: 'http://www.gbyogabath.co.uk/about', title: 'About' },
+    { url: timetable, title: 'Timetable' },
+  ];
+  f.services.lookup = following(f, (input) => ({ url: input.url, text: 'Welcome', links }));
   const reply = await respond(key, 'Brief', [], 'Afternoon', { ...job, program: directory }, f.services);
   assert.deepEqual(f.pages, [{ url: 'http://www.gbyogabath.co.uk/', signedIn: true }, { url: timetable }]);
   assert.match(reply, /timetable/);
@@ -402,10 +404,8 @@ it('never allows a builder address that carries a query or fragment', async () =
 });
 it('keeps the loaded venue page when choosing a link from it fails', async () => {
   const f = fake([browse({ url: 'http://www.gbyogabath.co.uk/' }), { content: '' }, { content: 'Classes listed.' }]);
-  f.services.lookup = async (_key, _turn, input) => {
-    f.pages.push(input);
-    return { url: input.url, text: 'Classes', links: [{ url: 'http://www.gbyogabath.co.uk/t', title: 'T' }] };
-  };
+  const links = [{ url: 'http://www.gbyogabath.co.uk/t', title: 'T' }];
+  f.services.lookup = following(f, (input) => ({ url: input.url, text: 'Classes', links }));
   const reply = await respond(key, 'Brief', [], 'Afternoon', { ...job, program: directory }, f.services);
   assert.match(reply, /^Classes listed\./);
   assert.deepEqual(f.pages, [{ url: 'http://www.gbyogabath.co.uk/', signedIn: true }]);
@@ -452,14 +452,21 @@ it('stops after three tool rounds and answers without tools', async () => {
   assert.equal(f.requests.length, 4);
   assert.equal(f.requests.at(-1).tools, undefined);
 });
-it('shares the call budget across rounds and drops a batch that would exceed it', async () => {
-  const reads = venues.map((url) => ['read_public_web', { url }]);
-  const f = fake([batch(['find', {}]), batch(...reads), { content: 'From the directory.' }]);
+it('shares the function call budget across rounds and drops a batch that would exceed it', async () => {
+  const finds = Array(4).fill(['find', {}]);
+  const f = fake([batch(['find', {}]), batch(...finds), { content: 'From the directory.' }]);
   plainPages(f);
   const reply = await respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, f.services);
   assert.equal(reply, 'From the directory.');
-  assert.deepEqual(f.pages, []);
   assert.equal(f.requests.at(-1).tools, undefined);
+});
+it('tries more venues in a later round when the first batch of reads found nothing', async () => {
+  const read = (url) => ['read_public_web', { url }];
+  const first = batch(['find', {}], ...venues.slice(0, 3).map(read));
+  const f = fake([first, batch(read(venues[3])), { content: 'Found one at the fourth venue.' }]);
+  plainPages(f);
+  await respond(key, 'Brief', [], 'Yoga this afternoon', { ...job, program: venueDirectory }, f.services);
+  assert.deepEqual(f.pages.map((page) => page.url).sort(), venues);
 });
 it('reads one destination once across rounds', async () => {
   const read = ['read_public_web', { url: venues[0] }];
@@ -520,4 +527,68 @@ it('tells the model a builder function failed and still replies', async () => {
   const result = model.requests[1].messages.find((m) => m.role === 'tool');
   assert.match(result.content, /JavaScript failed/);
   assert.doesNotMatch(result.content, /private/);
+});
+
+it('sends a plain reply as chat text, not markdown', async () => {
+  const f = fake([{ content: 'Try **[YogaKave](https://www.yogakave.com/)** tomorrow.' }]);
+  const reply = await respond(key, 'Brief', [], 'Yoga?', { ...job, browse: false }, f.services);
+  assert.equal(reply, 'Try *YogaKave: https://www.yogakave.com/* tomorrow.');
+});
+
+it('gives a repeated read of one page a short note, not the page again, and refuses an absurdly large batch', async () => {
+  const read = ['read_public_web', { url: venues[0] }];
+  const f = fake([batch(['find', {}], read, read, read), { content: 'Once.' }]);
+  plainPages(f);
+  await respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, f.services);
+  const results = f.requests
+    .at(-1)
+    .messages.filter((m) => m.role === 'tool')
+    .map((m) => m.content);
+  assert.equal(results.filter((text) => /Already read above/.test(text)).length, 2);
+  const flood = fake([batch(...Array(11).fill(read))]);
+  plainPages(flood);
+  await assert.rejects(
+    respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, flood.services),
+    /Too many/,
+  );
+  assert.deepEqual(flood.pages, []);
+});
+
+it('pushes a reply that only promises to look into using its tools in the same turn', async () => {
+  const read = ['read_public_web', { url: venues[0] }];
+  const f = fake([
+    { content: 'I’ll check yoga near Walcot for Thursday.' },
+    batch(['find', {}], read),
+    { content: 'Yoga at 18:30.' },
+  ]);
+  plainPages(f);
+  const reply = await respond(
+    key,
+    'Brief',
+    [],
+    'Yoga near Walcot Thursday',
+    { ...job, program: venueDirectory },
+    f.services,
+  );
+  assert.match(reply, /^Yoga at 18:30\./);
+  assert.match(f.requests[1].messages.at(-1).content, /cannot send another message later/);
+});
+it('leaves an ordinary reply alone, and one promise the model repeats is sent as it is', async () => {
+  const plain = fake([{ content: 'What day suits you?' }]);
+  assert.equal(
+    await respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, plain.services),
+    'What day suits you?',
+  );
+  assert.equal(plain.requests.length, 1);
+  const stubborn = fake([{ content: 'Let me check.' }, { content: 'I’ll look into it.' }]);
+  await respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, stubborn.services);
+  assert.equal(stubborn.requests.length, 2);
+});
+
+it('adds no bare links after a reply that already links the venue it recommends', async () => {
+  const reads = venues.slice(0, 3).map((url) => ['read_public_web', { url }]);
+  const f = fake([batch(['find', {}], ...reads), { content: 'Flow at 18:00, £16: https://a.test/' }]);
+  plainPages(f);
+  const reply = await respond(key, 'Brief', [], 'Yoga Sunday', { ...job, program: venueDirectory }, f.services);
+  assert.equal(reply, 'Flow at 18:00, £16: https://a.test/');
 });

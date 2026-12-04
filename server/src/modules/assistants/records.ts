@@ -24,8 +24,8 @@ export const pack = (kind, row, value) => sealText([kind, row.project, row.id].j
 /** Opens a payload only for its original identity. */
 export const unpack = (kind, row) => openText([kind, row.project, row.id].join('/'), row.value);
 /** Keep private calendar answers and confirmation codes solely in the sender's encrypted delivery. */
-export function resultPayload(turn, text, reply, privateCalendar) {
-  if (!privateCalendar) return { value: pack('turn', turn, { text, reply }) };
+export function resultPayload(turn, text, reply, privateCalendar, reaction?) {
+  if (!privateCalendar) return { value: pack('turn', turn, { text, reply, ...(reaction && { reaction }) }) };
   const safeReply = turn.channel !== 'whatsapp' && reply === privateChannelHelp ? privateChannelHelp : null;
   const value = pack('turn', turn, { text: '[Private calendar request]', reply: safeReply });
   return { value, privateCalendar: true, inputHash: digest(turn.id, text) };

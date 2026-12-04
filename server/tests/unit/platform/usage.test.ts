@@ -6,7 +6,7 @@
 import { describe, it, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import * as usage from '../../../src/platform/usage.ts';
-import { fingerprint } from '../../../src/platform/audit.ts';
+import { fingerprint, keyHash } from '../../../src/platform/audit.ts';
 import { getConnection } from '../../../src/platform/storage/index.ts';
 import { MS_PER_HOUR, MS_PER_SECOND } from '../../../src/platform/constants.ts';
 
@@ -18,6 +18,8 @@ const storedRow = async (key: string) => (await getConnection().select('usage', 
 
 /** 10:15 UTC on a fixed day, so the hour bucket is predictable. */
 const T0 = Date.UTC(2026, 0, 1, 10, 15);
+/** From T0 to the next hour is 45 minutes; this is the rest of it. */
+const FIFTEEN_MINUTES = 15 * 60_000;
 
 describe('usage', () => {
   beforeEach(async () => {
@@ -120,6 +122,136 @@ describe('usage', () => {
     await getConnection().delete('usage', { api_key: fingerprint('key-a') });
     const [person] = await getConnection().select('usage', { api_key: usage.personRow('user-1') });
     assert.equal(person.agent_steps, 3);
+  });
+
+  describe('when a key changes owner', () => {
+    const TTL = 60_000;
+    /** The person row's agent_steps for `userId` after a drain. */
+    const stepsOf = async (userId: string) =>
+      (await getConnection().select('usage', { api_key: usage.personRow(userId) }))[0]?.agent_steps ?? 0;
+
+    it('books to the new owner once the old one is older than the TTL and read again', async () => {
+      usage.setOwnerResolver(async () => 'user-2', TTL);
+      usage.billTo('key-a', 'user-1');
+      usage.record('key-a', 'commands', 1);
+      mock.timers.tick(TTL);
+      await usage.refreshOwners();
+      usage.record('key-a', 'agent_steps', 4);
+      await usage.drain();
+      assert.deepEqual([await stepsOf('user-1'), await stepsOf('user-2')], [0, 4]);
+    });
+
+    it('keeps the old owner while it cannot be read, and stops booking a key that lost its owner', async () => {
+      usage.setOwnerResolver(async () => {
+        throw new Error('pool exhausted');
+      }, TTL);
+      usage.billTo('key-a', 'user-1');
+      usage.record('key-a', 'commands', 1);
+      mock.timers.tick(TTL);
+      await usage.refreshOwners();
+      usage.record('key-a', 'agent_steps', 1);
+      usage.setOwnerResolver(async () => null, TTL);
+      await usage.refreshOwners();
+      usage.record('key-a', 'agent_steps', 1);
+      await usage.drain();
+      assert.equal(await stepsOf('user-1'), 1);
+    });
+
+    it('reads the owner again at once when its project is forgotten, and only that project’s', async () => {
+      const resolved: string[] = [];
+      usage.setOwnerResolver(async (digest) => (resolved.push(digest), 'user-2'), TTL);
+      for (const key of ['key-a', 'key-b']) (usage.billTo(key, 'user-1'), usage.record(key, 'commands', 1));
+      usage.forgetOwner(`prj_${keyHash('key-a').slice(0, 24)}`);
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(resolved, [keyHash('key-a')]);
+    });
+  });
+
+  it('reads an owner marked out of date during a round right after that round', async () => {
+    let release = () => {};
+    const read: string[] = [];
+    usage.setOwnerResolver(async (digest) => {
+      read.push(digest);
+      if (read.length === 1) await new Promise<void>((r) => (release = r));
+      return 'user-1';
+    }, 60_000);
+    for (const key of ['key-a', 'key-b']) (usage.billTo(key, 'user-1'), usage.record(key, 'commands', 1));
+    usage.forgetOwner(`prj_${keyHash('key-a').slice(0, 24)}`);
+    await new Promise((resolve) => setImmediate(resolve));
+    const next = usage.refreshOwners();
+    usage.forgetOwner(`prj_${keyHash('key-b').slice(0, 24)}`);
+    release();
+    await next;
+    assert.deepEqual(read, [keyHash('key-a'), keyHash('key-b')]);
+  });
+
+  it('stops reading owners of keys idle a whole hour, and never runs two rounds at once', async () => {
+    let reads = 0;
+    usage.setOwnerResolver(async () => (reads++, 'user-1'), 60_000);
+    usage.billTo('key-idle', 'user-1');
+    mock.timers.tick(MS_PER_HOUR);
+    await Promise.all([usage.refreshOwners(), usage.refreshOwners()]);
+    usage.record('key-idle', 'agent_steps', 1);
+    await usage.drain();
+    assert.equal(reads, 0);
+    const [person] = await getConnection().select('usage', { api_key: usage.personRow('user-1') });
+    assert.equal(person, undefined, 'an owner dropped while idle is learned again at admission');
+  });
+
+  it('keeps billing the owner of an agent run that carries on past the hour without a new admission', async () => {
+    usage.setOwnerResolver(async () => 'user-1', 60_000);
+    usage.billTo('key-a', 'user-1');
+    usage.record('key-a', 'agent_steps', 1);
+    mock.timers.tick(MS_PER_HOUR - FIFTEEN_MINUTES); // 10:15 to 11:00, an hour boundary but not an idle hour
+    await usage.refreshOwners();
+    usage.record('key-a', 'agent_steps', 1);
+    await usage.drain();
+    const rows = await getConnection().select('usage', { api_key: usage.personRow('user-1') });
+    assert.equal(
+      rows.reduce((sum, r) => sum + r.agent_steps, 0),
+      2,
+    );
+  });
+
+  it('keeps an owner just admitted, before its key records anything', async () => {
+    usage.setOwnerResolver(async () => 'user-1', 60_000);
+    usage.billTo('key-a', 'user-1');
+    mock.timers.tick(MS_PER_HOUR - FIFTEEN_MINUTES);
+    await usage.refreshOwners();
+    usage.record('key-a', 'agent_steps', 1);
+    await usage.drain();
+    const [person] = await getConnection().select('usage', { api_key: usage.personRow('user-1') });
+    assert.equal(person?.agent_steps, 1);
+  });
+
+  it('counts each billed step as use, so a run longer than an hour keeps its owner', async () => {
+    usage.setOwnerResolver(async () => 'user-1', 60_000);
+    usage.billTo('key-a', 'user-1');
+    mock.timers.tick(50 * 60_000);
+    usage.record('key-a', 'agent_steps', 1);
+    mock.timers.tick(20 * 60_000); // 70 minutes after admission, 20 after the last step
+    await usage.refreshOwners();
+    usage.record('key-a', 'agent_steps', 1);
+    await usage.drain();
+    const rows = await getConnection().select('usage', { api_key: usage.personRow('user-1') });
+    assert.equal(
+      rows.reduce((sum, r) => sum + r.agent_steps, 0),
+      2,
+    );
+  });
+
+  it('keeps billing the owner of a cloud browser left open across the hour', async () => {
+    usage.setOwnerResolver(async () => 'user-1', 60_000);
+    usage.billTo('key-a', 'user-1');
+    usage.browserConnected('key-a', 'cloud-1', true);
+    mock.timers.tick(MS_PER_HOUR);
+    await usage.refreshOwners();
+    await usage.drain();
+    const rows = await getConnection().select('usage', { api_key: usage.personRow('user-1') });
+    assert.equal(
+      rows.reduce((sum, r) => sum + r.cloud_seconds, 0),
+      MS_PER_HOUR / MS_PER_SECOND,
+    );
   });
 
   it('bills nothing to anyone for a key with no owner learned', () => {

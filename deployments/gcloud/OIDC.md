@@ -14,10 +14,11 @@ allowed one gets nothing.
 | `deploy-dev.yaml` | repository `OyadotAI/oya-browser`, ref `refs/heads/main` | `github-dev` |
 | `deploy-prod.yaml` | same repository, environment `production`, ref `refs/tags/v*` | `github-prod` |
 | `redeploy-prod.yaml` | same repository, environment `production`, this workflow file | `github-prod` |
+| `deploy-prod.yaml`, server-only dispatch | same repository, environment `production`, this workflow file run from `refs/heads/main` | `github-prod` |
 
 `redeploy-prod.yaml` is dispatched by hand from a branch, not a tag, so the prod provider also
-accepts that one workflow; both prod paths still wait for an approver on the `production`
-environment.
+accepts that one workflow, and `deploy-prod.yaml` when its server-only mode is dispatched from `main`;
+every prod path still waits for an approver on the `production` environment.
 
 ## 1. Fill in the values
 
@@ -53,7 +54,7 @@ gcloud iam workload-identity-pools providers create-oidc github-prod \
   --display-name "GitHub prod deploys" \
   --issuer-uri https://token.actions.githubusercontent.com \
   --attribute-mapping "google.subject=assertion.sub,attribute.repository=assertion.repository,attribute.ref=assertion.ref,attribute.environment=assertion.environment" \
-  --attribute-condition "assertion.repository == '${REPO}' && assertion.environment == 'production' && (assertion.ref.startsWith('refs/tags/v') || assertion.workflow_ref.startsWith('${REPO}/.github/workflows/redeploy-prod.yaml@'))"
+  --attribute-condition "assertion.repository == '${REPO}' && assertion.environment == 'production' && (assertion.ref.startsWith('refs/tags/v') || assertion.workflow_ref.startsWith('${REPO}/.github/workflows/redeploy-prod.yaml@') || assertion.workflow_ref == '${REPO}/.github/workflows/deploy-prod.yaml@refs/heads/main')"
 ```
 
 ## 3. Let the repository act as the deploy service account

@@ -85,6 +85,12 @@ describe('Login as tokens', () => {
 });
 
 describe('actingAs', () => {
+  // Admins by list: the company-domain fallback holds only on the hosted deployment.
+  const listed = process.env.OYA_ADMIN_EMAILS;
+  before(() => {
+    process.env.OYA_ADMIN_EMAILS = 'a@getoya.ai,c@getoya.ai';
+  });
+  after(() => restoreEnv('OYA_ADMIN_EMAILS', listed));
   /** A user lookup over these people, by id; anyone else is gone. */
   const people = (byId: Record<string, string>) => async (id: string) => {
     if (!byId[id]) throw Object.assign(new Error('gone'), { status: Status.NOT_FOUND });
