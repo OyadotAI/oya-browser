@@ -72,7 +72,7 @@ export class TabEvents {
     wireHome(() => this.deps.tabs, tab);
     wireFavicon(() => this.deps.tabs, tab);
     this.wireTranslation(tab);
-    if (tab.openedByPage) this.wireOpenedByPage(tab);
+    this.wireDestroyed(tab);
   }
 
   /**
@@ -89,7 +89,15 @@ export class TabEvents {
       const fromShown = !!shown && initiator?.top?.frameTreeNodeId === shown.frameTreeNodeId;
       if (isMainFrame && fromShown) this.deps.tabs.activateTab(tab.id);
     });
-    contents.once('destroyed', () => this.deps.tabs.closeTab(tab.id));
+  }
+
+  /**
+   * A page that is gone takes its tab with it, however it went (the page closed itself, Electron
+   * reaped it). Left listed, the tab had no page to read: the strip refresh and Reload both threw on it.
+   */
+  private wireDestroyed(tab: Tab): void {
+    if (tab.openedByPage) this.wireOpenedByPage(tab);
+    tab.view.webContents.once('destroyed', () => this.deps.tabs.closeTab(tab.id));
   }
 
   /** Translation: a new document drops the last one's, dom-ready reads the language, a finished load keeps translating. */

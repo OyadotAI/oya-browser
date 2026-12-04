@@ -383,6 +383,13 @@ describe('tab events', () => {
       assert.equal(ctx.tabs.list.length, 1);
     });
 
+    it('takes any tab off the strip when its page is destroyed, leaving none without a page', () => {
+      const other = ctx.tabs.find(ctx.tabs.createTab('https://other.test/'));
+      other.view.webContents.emit('destroyed');
+      assert.equal(ctx.tabs.find(other.id), undefined);
+      assert.ok(ctx.tabs.list.every((t) => t.view.webContents));
+    });
+
     it('comes forward when the page on screen sends it somewhere again', () => {
       tab.view.webContents.mainFrame = { frameTreeNodeId: 1 };
       const page = Object.assign(childPage(), { mainFrame: { frameTreeNodeId: 9 } });
