@@ -6,6 +6,13 @@ Add what a change does under **Unreleased** as it lands. `make release` refuses 
 
 ## Unreleased
 
+## [1.0.319](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.319) · 2026-12-04
+
+### Fixed
+
+- Assistant replies no longer end with a list of every page the assistant read; a reply is sent as the assistant wrote it.
+- A reaction the assistant wrote as a bracketed emoji, such as [🔥], is sent as a reaction instead of reaching the contact as text.
+
 ## [1.0.318](https://github.com/OyadotAI/oya-browser/releases/tag/v1.0.318) · 2026-12-03
 
 ### Changed
