@@ -1,5 +1,6 @@
 /** Managed assistant definitions and durable conversational messages for a project's backend. */
 import type { AssistantProgram, AssistantProgramRevision, ProgramPreview } from './assistant-program.js';
+import type { AssistantApiConnectionInput, AssistantApiConnectionView } from './assistant-program.js';
 import { segment } from '../client.js';
 import type { HttpRef } from './shapes.js';
 
@@ -138,6 +139,12 @@ export interface AssistantSampleRequest {
   /** Selects the execution contract. */ kind: 'event' | 'tool';
   /** Display or callable name used to identify this entry. */ name: string;
   /** JSON arguments supplied to the selected function. */ input: unknown;
+  /** Contact an http tool test speaks for; honoured for administrators only, otherwise none is sent. */
+  contact?: string;
+}
+/** A connection read or write answers the connection, without its key. */
+interface ApiConnectionReply {
+  /** The connection, or null when none is set. */ connection: AssistantApiConnectionView | null;
 }
 /** Author and test the same assistant-owned logic as the dashboard. */
 const programs = (http: HttpRef) => ({
@@ -149,6 +156,17 @@ const programs = (http: HttpRef) => ({
   /** Preview a draft without delivering a message. */
   testProgram: (id: string, body: AssistantSampleRequest) =>
     http().request<ProgramPreview>('POST', path(id) + '/program/test', body),
+});
+/** The API an assistant's http tools call; administrators only, and the key is write-only. */
+const apiConnections = (http: HttpRef) => ({
+  /** Read the API connection http tools call (administrators only); the key is never returned. */
+  getApiConnection: async (id: string) =>
+    (await http().request<ApiConnectionReply>('GET', path(id) + '/api-connection')).connection,
+  /** Set the API connection (administrators only). */
+  setApiConnection: async (id: string, body: AssistantApiConnectionInput) =>
+    (await http().request<ApiConnectionReply>('PUT', path(id) + '/api-connection', body)).connection,
+  /** Remove the API connection; http tools then answer that they are not set up. */
+  removeApiConnection: (id: string) => http().request<void>('DELETE', path(id) + '/api-connection'),
 });
 /** Contact messages and memory operations. */
 const conversations = (http: HttpRef) => ({
@@ -167,6 +185,7 @@ export const assistantApi = (http: HttpRef) => ({
   ...definitions(http),
   ...skills(http),
   ...programs(http),
+  ...apiConnections(http),
   ...conversations(http),
   ...gateways(http),
 });

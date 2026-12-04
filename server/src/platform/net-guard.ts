@@ -115,9 +115,9 @@ function isPrivateV6(ip) {
  * at an internal address is caught too.
  *
  * ponytail: resolves here, connects later, a name could change in between
- * (DNS rebinding). Closing that needs the socket pinned to the address checked,
- * which means a custom agent/lookup on every dial site. Re-validated at connect
- * time as well, which narrows the window to the dial itself.
+ * (DNS rebinding). pinned-request.ts closes it for the dial sites that use it by
+ * connecting to the address checked here; the others re-validate at connect time,
+ * which narrows the window to the dial itself.
  *
  * @returns {Promise<{ href: string, hostname: string, addresses: string[] }>}
  */

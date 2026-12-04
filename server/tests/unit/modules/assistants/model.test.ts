@@ -144,6 +144,25 @@ it('executes a model-selected function and gives its real output to the final re
   assert.equal(f.requests.length, 2);
   assert.deepEqual(trace, [{ name: 'greet', status: 'completed' }]);
 });
+it("passes the turn's API and contact to an http tool the model calls, never the model's own choice", async (t) => {
+  const { fakeHttps, resolveTo } = await import('../../support/https.ts');
+  const { mock } = await import('node:test');
+  t.after(() => mock.restoreAll());
+  resolveTo(['93.184.216.34']);
+  const sent = fakeHttps({ body: '{"plan":"Go"}' });
+  const tool = { kind: 'http', name: 'plan', description: 'Plan', inputs: ['topic'], method: 'GET', path: '/plan' };
+  const call = {
+    connection: { baseUrl: 'https://api.example.test', contactHeader: 'x-contact', secret: 's' },
+    contact: 'c-1',
+    channel: 'sdk',
+  };
+  const args = '{"topic":"yoga","x-contact":"c-2"}';
+  const f = fake([{ tool_calls: [{ id: 'p', function: { name: 'plan', arguments: args } }] }, { content: 'Go plan' }]);
+  const options = { ...job, program: { events: {}, tools: [tool] }, browse: false, call };
+  assert.equal(await respond(key, 'Be brief', [], 'My plan?', options, f.services), 'Go plan');
+  assert.equal(sent[0].options.headers['x-contact'], 'c-1');
+  assert.equal(sent[0].url.searchParams.get('x-contact'), null);
+});
 it('offers custom tools for URL messages without forcing a browser lookup', async () => {
   const program = {
     events: {},

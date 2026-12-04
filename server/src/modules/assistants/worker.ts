@@ -17,7 +17,7 @@ import { dispatch } from './dispatch.ts';
 import { recoverLookups } from './browser.ts';
 import { calendarIntent, calendarReply, mayRead, recoverCalendars } from './calendar/store.ts';
 import { claimSkills } from './skills.ts';
-import { snapshot, event, observe, runtimeTrace, PROGRAM_LIMIT } from './program/index.ts';
+import { snapshot, event, observe, runtimeTrace, PROGRAM_LIMIT, API_KIND, openConnection } from './program/index.ts';
 import { respond } from './model.ts';
 
 /** Claim one queued turn before touching the model. */
@@ -34,7 +34,8 @@ async function claim(tx, id, now) {
 async function claimSnapshot(tx, thread, turn, agent, project, now) {
   const live = await activeDevice(tx, turn);
   const skills = live && ordinary(turn) ? await claimSkills(tx, agent) : [];
-  return { ...takeLease(tx, thread, turn, agent, project, now, live), skills };
+  const api = await tx.get(API_KIND, agent.id);
+  return { ...takeLease(tx, thread, turn, agent, project, now, live), skills, api };
 }
 /** Persist the claim before issuing an external call. */
 function takeLease(tx, thread, turn, agent, project, now, live) {
@@ -189,8 +190,15 @@ async function modelReply(service, job, text, answer, program, context) {
 function replyOptions(job, definition, program, context) {
   const turn = { ...job.turn, browserProfileId: definition.browserProfileId };
   const browse = definition.plugins.includes('public-web');
-  return { ...job, turn, program, context, pin: definition.model, connections: definition.connections, browse };
+  const call = callContext(job);
+  return { ...job, turn, program, context, pin: definition.model, connections: definition.connections, browse, call };
 }
+/** The turn's API and the contact it is for, both from storage: nothing the model says chooses either. */
+const callContext = (job) => ({
+  channel: job.turn.channel,
+  connection: openConnection(job.api),
+  contact: job.turn.sender ? unpack('turn-sender', { ...job.turn, value: job.turn.sender }) : null,
+});
 /** Recover queued messages and expired claims without overlapping scans on one replica. */
 async function scan() {
   calendarRecovery();

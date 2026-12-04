@@ -5,6 +5,7 @@ import { eventCatalog } from './catalog.ts';
 import { during, previewing } from './lifecycle.ts';
 import { requiredInputs, sourceLabel } from './workflow.ts';
 import { sandbox } from './sandbox.ts';
+import { callHttp, type CallContext } from './http.ts';
 /** Keep arguments and intermediate outputs JSON-only and bounded before cloning them to a worker. */
 function bounded(input) {
   const data = JSON.stringify(input);
@@ -76,17 +77,26 @@ async function functionStep(fn, input, trace, index, source, signal?: AbortSigna
   }
   return step(trace, fn, input, signal);
 }
-/** Named model tools and draft tests resolve only within this assistant's validated registry. */
-export async function invoke(program, target, input, trace, signal?: AbortSignal) {
+/**
+ * Named model tools and draft tests resolve only within this assistant's validated registry. `call`
+ * carries what an http tool needs from the turn (its API and the contact); the model never sets it.
+ */
+export async function invoke(program, target, input, trace, signal?: AbortSignal, call?: CallContext) {
   const tool = program.tools.find((t) => t.name === target);
   if (!tool) invalid('Unknown assistant tool.');
   const flow = tool.kind === 'workflow';
   const info = flow ? { workflow: target } : { tool: target };
   return during(program, flow ? 'workflow' : 'tool', info, trace, signal, () => {
     checkCall(tool, program, bounded(input));
-    return flow ? workflow(program, tool, input, trace, signal) : step(trace, tool, input, signal);
+    return RUN[tool.kind](program, tool, input, trace, signal, call);
   });
 }
+/** How each saved tool kind runs; definition() admits only these kinds. */
+const RUN = {
+  function: (_program, tool, input, trace, signal) => step(trace, tool, input, signal),
+  workflow: (program, tool, input, trace, signal) => workflow(program, tool, input, trace, signal),
+  http: (_program, tool, input, trace, signal, call) => callHttp(tool, input, call, trace, signal),
+};
 /** Validate top-level declarations; report original-input step requirements at their consuming step. */
 function checkCall(tool, program, input) {
   if (tool.kind !== 'workflow') return inputs(tool, input);

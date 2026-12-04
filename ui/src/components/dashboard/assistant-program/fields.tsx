@@ -101,6 +101,7 @@ interface ToolProps {
   /** Choose the active definition in the editor. */ select: (i: number) => void;
   /** Apply an edit to the owning draft. */ change: (p: Program) => void;
   /** Allow inspection without changing the definition. */ readonly: boolean;
+  /** Whether an API key is set for http tools. */ apiReady: boolean;
 }
 /** Keep tool creation and selection independent of the active editor. */
 export function Tools(props: ToolProps) {
@@ -129,6 +130,7 @@ export function Tools(props: ToolProps) {
               key={index}
               readOnly={readonly || props.busy}
               tool={tool}
+              apiReady={props.apiReady}
               required={workflowInputs(tool, draft.tools)}
               functions={draft.tools.filter((t) => t.kind === 'function' && t.name).map((t) => t.name)}
               change={(value) => save(draft.tools.map((t, i) => (i === index ? value : t)))}

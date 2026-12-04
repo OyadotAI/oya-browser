@@ -10,6 +10,7 @@ import type { Step, Tool } from './definitions';
   /** Named function or workflow selected for execution. */ tool: Tool;
   /** Names of functions eligible for workflow steps. */ functions: string[];
   /** Apply an edit to the owning draft. */ change: (tool: Tool) => void;
+  /** Whether an API key is set, so an http tool can call out. */ apiReady?: boolean;
 }
 const field = 'field min-h-11 w-full min-w-0 px-3 py-2 text-base';
 /** Move a single step without losing its selected input or function. */
@@ -149,9 +150,39 @@ function InputSource({
     </label>
   );
 }
+/**
+ * An http tool shown as it is saved. It is edited through the API only, and the editor keeps it
+ * unchanged on save, so a console save never drops or rewrites a builder's API call.
+ */
+function HttpTool({ tool, apiReady }: Pick<Props, 'tool' | 'apiReady'>) {
+  return (
+    <fieldset disabled className="grid min-w-0 gap-4">
+      <label className="grid gap-1">
+        Tool name
+        <input className={field} value={tool.name} readOnly />
+      </label>
+      <label className="grid gap-1">
+        When should the assistant use it?
+        <input className={field} value={tool.description} readOnly />
+      </label>
+      <label className="grid gap-1">
+        Input names (comma-separated)
+        <input className={field} value={tool.inputs.join(',')} readOnly />
+      </label>
+      <p className="font-mono text-sm">
+        Request: {tool.method} {tool.path}
+      </p>
+      <p className="text-sm text-text-muted">
+        This tool calls your API. Edit it through the API; the console keeps it unchanged when you save.
+      </p>
+      {apiReady === false && <p className="text-sm text-text-muted">No API key is set, so calls will fail.</p>}
+    </fieldset>
+  );
+}
 /** Expose the tool contract alongside the JavaScript or steps implementing it. */
 export function ToolEditor(props: Props) {
   const { tool, change } = props;
+  if (tool.kind === 'http') return <HttpTool tool={tool} apiReady={props.apiReady} />;
   return (
     <div className="@container grid min-w-0 gap-4">
       <label className="grid gap-1">

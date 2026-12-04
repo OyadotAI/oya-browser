@@ -30,5 +30,14 @@ export const PROGRAM_LIMIT = {
   logChars: 256,
 };
 
+/** The longest an http tool waits for its API: even at PROGRAM_LIMIT.calls per turn, well inside the reply deadline. */
+export const HTTP_TOOL_MS = 10_000;
+/** The longest path template an http tool may declare. */
+export const HTTP_PATH_CHARS = 512;
+/** Response bytes read per call, as a multiple of PROGRAM_LIMIT.output, before the text is cut to that limit. */
+export const HTTP_BODY_FACTOR = 4;
+/** Sizes of an assistant's API connection: its base URL, the contact header's name and the key. */
+export const API_LIMIT = { baseUrl: 512, header: 64, secret: 4_096 };
+
 /** Defaults for all existing assistants. */
 export const EMPTY_PROGRAM = { events: {}, tools: [] };

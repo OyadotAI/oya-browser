@@ -16,7 +16,8 @@ import { create, list, change, remove, owned, changeModel } from './records.ts';
 import { admittedCatalog } from './catalog-admission.ts';
 import { actionableCatalog, catalog } from './catalog.ts';
 import { profiles, profileSettings } from './profiles.ts';
-import { eventCatalog, readProgram, saveProgram, previewProgram } from './program/index.ts';
+import { eventCatalog, readProgram, saveProgram, previewProgram, apiReady } from './program/index.ts';
+import { readConnection, saveConnection, deleteConnection } from './program/index.ts';
 import { submit, message, forgetContact } from './inbox.ts';
 export { startAssistants, stopAssistants } from './worker.ts';
 
@@ -48,16 +49,18 @@ assistants.get('/assistants/connections/catalog', authMiddleware, async (req, re
   res.json(await admittedCatalog(id, () => catalog(req.query)));
 });
 /** Inspect the program for one assistant in the project. */
-assistants.get('/assistants/:id/program', authMiddleware, async (req, res) =>
-  res.json({ ...(await readProgram((await projectModel(req, true)).id, req.params.id)), eventCatalog }),
-);
+assistants.get('/assistants/:id/program', authMiddleware, async (req, res) => {
+  const saved = await readProgram((await projectModel(req, true)).id, req.params.id);
+  res.json({ ...saved, eventCatalog, apiReady: await apiReady(req.params.id) });
+});
 /** Save a checked revision without rewriting model or channel settings. */
-assistants.put('/assistants/:id/program', authMiddleware, async (req, res) =>
-  res.json({ ...(await saveProgram(await project(req), req.params.id, req.body)), eventCatalog }),
-);
+assistants.put('/assistants/:id/program', authMiddleware, async (req, res) => {
+  const saved = await saveProgram(await project(req), req.params.id, req.body);
+  res.json({ ...saved, eventCatalog, apiReady: await apiReady(req.params.id) });
+});
 /** Run a sample draft in isolation without changing the assistant or its conversations. */
 assistants.post('/assistants/:id/program/test', authMiddleware, async (req, res) =>
-  res.json(await previewProgram(await project(req), req.params.id, req.body)),
+  res.json(await previewProgram(await project(req), req.params.id, req.body, req.principal.role === 'administrator')),
 );
 /** Add reusable private instructions without changing any assistant's assignments. */
 assistants.post('/assistants/skills', authMiddleware, async (req, res) =>
@@ -128,6 +131,21 @@ async function administrator(req) {
     throw new HttpError(Status.FORBIDDEN, 'Administrator permission required');
   return scope;
 }
+/** The API an assistant's http tools call: its address and whether a key is set, never the key. */
+assistants.get('/assistants/:id/api-connection', authMiddleware, async (req, res) => {
+  const connection = await readConnection(await administrator(req), req.params.id);
+  res.set('Cache-Control', 'no-store').json({ connection });
+});
+/** Set the API connection; a new address without a new key drops the old key. */
+assistants.put('/assistants/:id/api-connection', authMiddleware, async (req, res) => {
+  const connection = await saveConnection(await administrator(req), req.params.id, req.body);
+  res.set('Cache-Control', 'no-store').json({ connection });
+});
+/** Remove the API connection; the assistant's http tools then report that they are not set up. */
+assistants.delete('/assistants/:id/api-connection', authMiddleware, async (req, res) => {
+  await deleteConnection(await administrator(req), req.params.id);
+  res.sendStatus(Status.NO_CONTENT);
+});
 /** Start a direct linked-device session. */
 assistants.post('/assistants/:id/whatsapp', authMiddleware, async (req, res) => {
   res.set('Cache-Control', 'no-store').json(await connect(await administrator(req), req.params.id));

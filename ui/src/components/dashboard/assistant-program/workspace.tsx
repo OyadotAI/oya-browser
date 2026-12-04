@@ -71,7 +71,14 @@ function Panels({ state, draft, path, apiKey, readOnly, tab }: PanelsProps) {
       {isEvent ? (
         <Events key={generation} {...editorProps} catalog={catalog} name={event} select={chooseEvent} />
       ) : (
-        <Tools key={generation} {...editorProps} reset={reset} index={index} select={chooseTool} />
+        <Tools
+          key={generation}
+          {...editorProps}
+          reset={reset}
+          index={index}
+          select={chooseTool}
+          apiReady={state.saved?.apiReady !== false}
+        />
       )}
       {!readOnly && name && (!isEvent || Object.hasOwn(draft.events, event)) && (
         <PreviewPanel

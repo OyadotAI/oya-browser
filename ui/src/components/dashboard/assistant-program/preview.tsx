@@ -6,6 +6,8 @@ import { parseSample } from './sample';
 const JSON_INDENT = 2;
 /** Actual results from a draft execution. */ interface Preview {
   /** Whether the sample completed successfully. */ ok: boolean;
+  /** True when an http tool test sent a real request to the assistant's API. */ live?: boolean;
+  /** Says a real request was made, beside `live`. */ note?: string;
   /** JSON value returned by execution. */ output?: unknown;
   /** Builder-facing failure detail when execution fails. */ error?: string;
   /** Steps observed during this execution. */ trace: {
@@ -110,19 +112,23 @@ export function PreviewPanel(props: Props) {
     </section>
   );
 }
+/** Lines the test's steps printed, when any did. */
+function Logs({ result }: { /** Actual draft execution response. */ result: Preview }) {
+  if (!result.trace.some((step) => step.logs?.length)) return null;
+  return (
+    <section className="my-3 rounded-lg bg-bg-sunken p-3" aria-label="Console">
+      <h4 className="text-sm font-medium">Console</h4>
+      <pre className="whitespace-pre-wrap break-all">{result.trace.flatMap((step) => step.logs || []).join('\n')}</pre>
+    </section>
+  );
+}
 /** Keep the returned JSON, console and ordered execution trace together. */
 function Result({ result }: { /** Actual draft execution response. */ result: Preview }) {
   return (
     <div aria-live="polite">
-      {result.trace.some((step) => step.logs?.length) && (
-        <section className="my-3 rounded-lg bg-bg-sunken p-3" aria-label="Console">
-          <h4 className="text-sm font-medium">Console</h4>
-          <pre className="whitespace-pre-wrap break-all">
-            {result.trace.flatMap((step) => step.logs || []).join('\n')}
-          </pre>
-        </section>
-      )}
+      <Logs result={result} />
       <h4>{result.ok ? 'Test completed' : 'Test failed'}</h4>
+      {result.live && <p className="text-sm text-text-muted">{result.note}</p>}
       {result.ok && <span className="text-sm text-text-muted">Output</span>}
       <pre className="whitespace-pre-wrap wrap-anywhere">
         {result.error || JSON.stringify(result.output, null, JSON_INDENT)}

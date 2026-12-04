@@ -1,7 +1,7 @@
 /** Validate the full assistant-owned program before it is saved or previewed. */
 import { HttpError } from '../../../platform/errors.ts';
 import { Status } from '../../../platform/http-status.ts';
-import { PROGRAM_LIMIT as limit } from './constants.ts';
+import { PROGRAM_LIMIT as limit, HTTP_PATH_CHARS } from './constants.ts';
 import { eventCatalog } from './catalog.ts';
 import { priorStep } from './workflow.ts';
 import { sandbox } from './sandbox.ts';
@@ -45,11 +45,33 @@ function steps(v) {
 }
 /** Normalise the public model contract and keep executable code private from the model. */
 function tool(t, index) {
-  if (!object(t) || !['function', 'workflow'].includes(t.kind)) invalid('Choose a function or workflow.');
-  const base = contract(t, index);
-  return t.kind === 'function'
-    ? { ...base, code: text(t.code, limit.source, 'JavaScript'), ...(Object.hasOwn(t, 'data') && { data: t.data }) }
-    : { ...base, steps: steps(t.steps) };
+  if (!object(t) || !Object.hasOwn(KINDS, t.kind)) invalid('Choose a function, workflow or http tool.');
+  return KINDS[t.kind](t, contract(t, index));
+}
+/** A function's source and, when it has some, its attached data. */
+const functionTool = (t, base) => ({
+  ...base,
+  code: text(t.code, limit.source, 'JavaScript'),
+  ...(Object.hasOwn(t, 'data') && { data: t.data }),
+});
+/** A workflow's checked steps. */
+const workflowTool = (t, base) => ({ ...base, steps: steps(t.steps) });
+/** A call to the assistant's API: only GET or POST, to a path the tool's own inputs fill in. */
+function httpTool(t, base) {
+  if (!['GET', 'POST'].includes(t.method)) invalid('Choose GET or POST for ' + base.name + '.');
+  return { ...base, method: t.method, path: path(t.path, base) };
+}
+/** Each tool kind's own fields, by kind. */
+const KINDS = { function: functionTool, workflow: workflowTool, http: httpTool };
+/** A path under the API's base: plain characters, no `..`, and every placeholder one of the tool's inputs. */
+function path(v, tool) {
+  const plain = typeof v === 'string' && v.length <= HTTP_PATH_CHARS && /^\/[A-Za-z0-9/_.{}-]*$/.test(v);
+  const stray = plain && /[{}]/.test(v.replace(/\{[a-z][a-z0-9_]*\}/g, ''));
+  if (!plain || stray || v.includes('//') || v.split('/').includes('..'))
+    invalid('Give ' + tool.name + ' a path that starts with / and uses only letters, digits and / _ . - { }.');
+  for (const [, k] of v.matchAll(/\{([a-z][a-z0-9_]*)\}/g))
+    if (!tool.inputs.includes(k)) invalid('Path uses {' + k + "}, which is not one of the tool's inputs.");
+  return v;
 }
 /** Validate the shared model-facing contract for either tool kind. */
 function contract(t, index) {

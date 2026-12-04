@@ -117,6 +117,7 @@ const CHILD_KINDS = [
   'assistant_device',
   'assistant_device_key',
   'assistant_delivery',
+  'assistant_api',
 ];
 
 /** Reading and updating the same definition preserves concurrent changes under the store's transaction fencing. */

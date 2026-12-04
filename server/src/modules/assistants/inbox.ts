@@ -50,7 +50,17 @@ export async function submitTurn(tx, project, assistant, channel, body, device =
   const agent = await lockAssistant(tx, project, assistant);
   const row = { id: digest(thread, messageId), project, assistant, identity: thread, channel };
   const address = device ? await addressOf(tx, device, row, { body, contact, messageId }, agent) : {};
-  return address ? accept(tx, { ...row, ...address }, text) : null;
+  return address ? accept(tx, { ...row, ...senderOf(row, device, contact), ...address }, text) : null;
+}
+/**
+ * Who sent the turn, sealed, for the header an http tool sends its API: the WhatsApp number when
+ * the device knows it (never the opaque linked-device id), otherwise the contact the caller named.
+ * A tester turn keeps none: any operator can name any contact there, so it must not speak for one.
+ */
+function senderOf(row, device, contact: string) {
+  if (row.channel === 'test') return {};
+  const who = device ? device.phone : contact;
+  return who ? { sender: pack('turn-sender', row, who) } : {};
 }
 /** Resolve a verified identity only after deduplicating by its original channel. */
 async function accept(tx, input, text) {

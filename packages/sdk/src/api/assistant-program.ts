@@ -41,6 +41,11 @@ export type AssistantTool = ToolDefinition &
         /** Synchronous JavaScript body evaluated in isolation. */ code: string;
       }
     | {
+        /** Selects the execution contract: one call to the assistant's API connection. */ kind: 'http';
+        /** GET sends the other inputs as a query; POST sends them as a JSON body. */ method: 'GET' | 'POST';
+        /** Path under the connection's base URL; each {input} is filled with that input, encoded. */ path: string;
+      }
+    | {
         /** Selects the execution contract. */ kind: 'workflow';
         /** Ordered function calls in this workflow. */ steps: {
           /** Named function or workflow selected for execution. */ tool: string;
@@ -67,10 +72,35 @@ export interface AssistantProgramRevision {
   }[];
   /** Assistant-owned events and callable tools. */ program: AssistantProgram;
   /** Saved version required for a conditional write. */ revision: number;
+  /** Whether an API key is set, so http tools can call out. Read-only. */ apiReady?: boolean;
+}
+/**
+ * The one API an assistant's http tools call. Only an administrator may read or set it. The key is
+ * write-only: reads report `hasSecret`, and setting a new base URL without a key drops the old one.
+ * Every call also carries `x-oya-channel` (whatsapp, sdk, webhook, test or preview). Only a
+ * `whatsapp` contact is verified (by WhatsApp); an `sdk` or `webhook` contact is whatever your own
+ * server sent; `test` sends none and `preview` sends one only when an administrator names it. The
+ * model chooses tool inputs, so your API, not Oya, must check what that contact may do.
+ */
+export interface AssistantApiConnection {
+  /** The https address tool paths are appended to. Private and internal addresses are refused. */ baseUrl: string;
+  /** Header that carries the contact (verified only on the whatsapp channel), or null. */
+  contactHeader?: string | null;
+}
+/** What is sent to set the connection. */
+export interface AssistantApiConnectionInput extends AssistantApiConnection {
+  /** Bearer key sent with every call; omit to keep it for the same base URL, null to clear it. */
+  secret?: string | null;
+}
+/** What a read returns: never the key. */
+export interface AssistantApiConnectionView extends AssistantApiConnection {
+  /** Whether a key is set. */ hasSecret: boolean;
 }
 /** Results are visible only to the project running this explicit draft test. */
 export interface ProgramPreview {
   /** Whether the sample completed successfully. */ ok: boolean;
+  /** True when the test called the assistant's real API (an http tool). */ live?: boolean;
+  /** Says that a real request was made, beside `live`. */ note?: string;
   /** JSON value returned by execution. */ output?: unknown;
   /** Builder-facing failure detail when execution fails. */ error?: string;
   /** Steps observed during this execution. */ trace: {

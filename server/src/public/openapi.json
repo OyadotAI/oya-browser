@@ -5193,6 +5193,13 @@
                           "status"
                         ]
                       }
+                    },
+                    "live": {
+                      "type": "boolean",
+                      "description": "True when an http tool test called the real API."
+                    },
+                    "note": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -5224,7 +5231,11 @@
                   "name": {
                     "type": "string"
                   },
-                  "input": {}
+                  "input": {},
+                  "contact": {
+                    "type": "string",
+                    "description": "Contact an http tool test speaks for; honoured for administrators only, otherwise no contact header is sent."
+                  }
                 },
                 "required": [
                   "program",
@@ -5382,6 +5393,114 @@
                 "$ref": "#/components/schemas/WhatsAppReplyPolicy"
               }
             }
+          }
+        }
+      }
+    },
+    "/api/assistants/{id}/api-connection": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "getAssistantApiConnection",
+        "summary": "Read the API connection http tools call (never its key)",
+        "responses": {
+          "200": {
+            "description": "The connection, without its key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "connection": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/AssistantApiConnection"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator permission required"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "setAssistantApiConnection",
+        "summary": "Set the API connection http tools call",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AssistantApiConnection"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The connection, without its key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "connection": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/AssistantApiConnection"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Administrator permission required"
+          },
+          "400": {
+            "description": "Invalid or unsafe base URL, header name or key"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Assistants"
+        ],
+        "operationId": "deleteAssistantApiConnection",
+        "summary": "Remove the API connection",
+        "responses": {
+          "204": {
+            "description": "Removed"
+          },
+          "403": {
+            "description": "Administrator permission required"
           }
         }
       }
@@ -6275,6 +6394,53 @@
                     "kind",
                     "steps"
                   ]
+                },
+                {
+                  "type": "object",
+                  "description": "One call to the assistant's API connection. Oya adds the key and the contact header; the model supplies only the declared inputs.",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "inputs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "kind": {
+                      "type": "string",
+                      "enum": [
+                        "http"
+                      ]
+                    },
+                    "method": {
+                      "type": "string",
+                      "enum": [
+                        "GET",
+                        "POST"
+                      ],
+                      "description": "GET sends the inputs not used in the path as a query; POST sends them as a JSON body."
+                    },
+                    "path": {
+                      "type": "string",
+                      "maxLength": 512,
+                      "pattern": "^/[A-Za-z0-9/_.{}-]*$",
+                      "description": "Path under the connection's base URL. Each {input} is filled with that input, URL-encoded; '..' is refused."
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "description",
+                    "inputs",
+                    "kind",
+                    "method",
+                    "path"
+                  ],
+                  "additionalProperties": false
                 }
               ]
             }
@@ -6324,6 +6490,11 @@
                 }
               }
             }
+          },
+          "apiReady": {
+            "type": "boolean",
+            "readOnly": true,
+            "description": "Whether an API key is set, so http tools can call out."
           }
         },
         "required": [
@@ -6356,6 +6527,38 @@
             "description": "International phone numbers beginning with + and country code."
           }
         }
+      },
+      "AssistantApiConnection": {
+        "type": "object",
+        "properties": {
+          "baseUrl": {
+            "type": "string",
+            "format": "uri",
+            "description": "https address tool paths are appended to. Private, loopback and metadata addresses are refused."
+          },
+          "contactHeader": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Header that carries the contact. Every call also sends x-oya-channel (whatsapp, sdk, webhook, test or preview); only a whatsapp contact is verified, an sdk or webhook contact is what your own server sent, test sends none and preview only an administrator's."
+          },
+          "secret": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "writeOnly": true,
+            "description": "Bearer key. Omit to keep it for the same base URL; null clears it. A new base URL without a key drops the old one."
+          },
+          "hasSecret": {
+            "type": "boolean",
+            "readOnly": true
+          }
+        },
+        "required": [
+          "baseUrl"
+        ]
       }
     },
     "responses": {

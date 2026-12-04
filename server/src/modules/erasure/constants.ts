@@ -31,6 +31,7 @@ export const PROJECT_KINDS = [
   'assistant_device',
   'assistant_device_key',
   'assistant_delivery',
+  'assistant_api',
   'session',
   'credential',
   'membership',

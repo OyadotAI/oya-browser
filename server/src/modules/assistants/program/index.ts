@@ -8,10 +8,13 @@ import { EMPTY_PROGRAM } from './constants.ts';
 import { compile, definition, previewDefinition, invalid } from './definition.ts';
 import { runtimeTrace } from './lifecycle.ts';
 import { event, invoke } from './execute.ts';
+import { connectionOf } from './connection.ts';
+import { LIMITS } from '../constants.ts';
 export { eventCatalog } from './catalog.ts';
 export { observe, during, runtimeTrace } from './lifecycle.ts';
 export { event, invoke, modelTools } from './execute.ts';
 export { PROGRAM_LIMIT, EMPTY_PROGRAM } from './constants.ts';
+export { API_KIND, openConnection, readConnection, saveConnection, deleteConnection } from './connection.ts';
 /** Read the same sealed snapshot at runtime and in the editor. */
 export function snapshot(row) {
   const data = unpack('assistant', row);
@@ -39,21 +42,37 @@ async function storeProgram(tx, project, id, program, expected) {
   tx.put('assistant', id, { ...row, value: pack('assistant', row, { ...data, programRevision: revision, program }) });
   return { revision, program };
 }
-/** Return step results for explicit sample input only, including the first failure. */
-export async function previewProgram(project, id, body) {
+/**
+ * Return step results for explicit sample input only, including the first failure. Only an
+ * administrator's test may name a contact for an http tool: the call carries the administrator's
+ * key, and an operator naming someone else's contact would read that contact's data.
+ */
+export async function previewProgram(project, id, body, administrator = false) {
   await readProgram(project, id);
   if (!['event', 'tool'].includes(body?.kind) || typeof body?.name !== 'string') invalid('Choose a function to test.');
   const program = previewDefinition(body.program, body.kind, body.name);
-  return authoring(project, () => preview(body, program));
+  const contact = administrator ? testContact(body.contact) : null;
+  const call = { connection: await connectionOf(control().store, id), contact, channel: 'preview' };
+  return authoring(project, () => preview(body, program, call));
 }
+/** The contact a builder's test speaks for, or none: an http test then sends no contact header. */
+const testContact = (v) => (typeof v === 'string' && v.trim() && v.length <= LIMITS.contact ? v : null);
 /** Capture bounded sample failure details for the editor. */
-async function preview(body, program) {
+async function preview(body, program, call) {
   const trace = runtimeTrace(false, true);
   try {
-    const run = body.kind === 'event' ? event : invoke;
-    const output = await run(program, body.name, body.input, trace);
-    return { ok: true, output, trace };
+    const output = await run(body, program, call, trace);
+    return { ok: true, output, trace, ...liveNote(call) };
   } catch (e) {
-    return { ok: false, error: e.message, trace };
+    return { ok: false, error: e.message, trace, ...liveNote(call) };
   }
 }
+/** Run the chosen event or tool once. */
+const run = (body, program, call, trace) =>
+  body.kind === 'event'
+    ? event(program, body.name, body.input, trace)
+    : invoke(program, body.name, body.input, trace, undefined, call);
+/** A test that reached the real API says so, whatever the API answered; one refused before sending does not. */
+const liveNote = (call) => (call.sent ? { live: true, note: 'This made a real request to your API.' } : {});
+/** Whether the assistant's http tools can call out: a connection with a key is set. */
+export const apiReady = async (id: string) => !!(await connectionOf(control().store, id))?.secret;

@@ -75,7 +75,8 @@ function start(key, instructions, history, text, job, providers) {
 function turnRuntime(job) {
   const program = job.program ?? EMPTY_PROGRAM;
   const deadline = Date.now() + REPLY_MS;
-  return { program, deadline, trace: job.trace ?? [], browse: job.browse !== false, allowed: builderUrls(program) };
+  const allowed = builderUrls(program);
+  return { program, deadline, trace: job.trace ?? [], browse: job.browse !== false, allowed, call: job.call };
 }
 /** Keep the private chat available to the first decision and the final text response. */
 function conversation(instructions, history, text, context) {
@@ -202,9 +203,8 @@ function readResult(page, urls: Set<string>) {
 async function runTool(ctx, call) {
   const name = call.function?.name;
   if (!ctx.program.tools.some((t) => t.name === name)) throw Error('Unknown assistant tool.');
-  return invoke(ctx.program, name, parseArgs(call.function.arguments), ctx.trace, ctx.signal).catch((e) =>
-    toolError(ctx, e),
-  );
+  const args = parseArgs(call.function.arguments);
+  return invoke(ctx.program, name, args, ctx.trace, ctx.signal, ctx.call).catch((e) => toolError(ctx, e));
 }
 /** A builder function that failed tells the model so, and the contact still gets an honest reply; a cancelled turn still stops. */
 function toolError(ctx, e) {

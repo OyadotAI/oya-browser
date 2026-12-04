@@ -408,3 +408,31 @@ it('keeps undo while renaming a function and clears redo when discarding an undo
   expect(redo(restored)).toBe(false);
   expect(restored.state.doc.toString()).toBe(tool.code);
 });
+it('shows an http tool read-only, says when no key is set, and keeps it unchanged on save', async () => {
+  const http = {
+    kind: 'http',
+    name: 'find_member',
+    description: 'Look up the member',
+    inputs: ['member_id'],
+    method: 'GET',
+    path: '/members/{member_id}',
+  };
+  const saved: unknown[] = [];
+  mock.mockImplementation(async (_path, options) => {
+    if (options?.method === 'PUT') {
+      saved.push((options.body as { program: unknown }).program);
+      return { program: (options.body as { program: unknown }).program, revision: 1, apiReady: false };
+    }
+    return { revision: 0, program: { events: {}, tools: [http] }, eventCatalog, apiReady: false };
+  });
+  const user = userEvent.setup();
+  render(<Workspace apiKey="fixture" id="a" readOnly={false} tab="Tools" />);
+  expect(await screen.findByText('Request: GET /members/{member_id}')).toBeTruthy();
+  expect(screen.getByText('No API key is set, so calls will fail.')).toBeTruthy();
+  expect((screen.getByDisplayValue('find_member') as HTMLInputElement).closest('fieldset')?.disabled).toBe(true);
+  expect(screen.queryByRole('textbox', { name: 'JavaScript function body' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: 'New function' }));
+  await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(await screen.findByText('Changes saved.')).toBeTruthy();
+  expect((saved[0] as { tools: unknown[] }).tools[0]).toEqual(http);
+});

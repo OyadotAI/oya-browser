@@ -53,7 +53,7 @@ export const PRACTICES = [
   },
   {
     title: 'Network containment',
-    body: 'A project can limit the hosts its browsers may reach. Anything off the list is refused before it leaves.',
+    body: 'A project can limit the hosts its browsers may reach. Anything off the list is refused before it leaves. An assistant’s http tools call only the https API an administrator sets, never a private or internal address.',
   },
   {
     title: 'Retention and deletion',

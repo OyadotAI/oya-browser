@@ -228,6 +228,8 @@ export const CLAUDE_EFFORT = process.env.OYA_CLAUDE_EFFORT || 'high';
 
 /** isIP()'s answer for an IPv6 address. */
 export const IPV6 = 6;
+/** What net.isIP answers for an IPv4 address. */
+export const IPV4 = 4;
 /** First octet from which IPv4 is multicast or reserved. */
 export const IPV4_MULTICAST_FIRST_OCTET = 224;
 

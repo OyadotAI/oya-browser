@@ -7,7 +7,10 @@ export interface Step {
   /** Model-visible identifier. */ name: string;
   /** When the model should pick it. */ description: string;
   /** Required named arguments. */ inputs: string[];
-  /** Selects how this tool executes. */ kind: 'function' | 'workflow';
+  /** Selects how this tool executes; an http tool is edited through the API only. */ kind:
+    'function' | 'workflow' | 'http';
+  /** GET or POST, for an http tool. */ method?: 'GET' | 'POST';
+  /** Path under the assistant's API, with {input} placeholders, for an http tool. */ path?: string;
   /** Synchronous function body. */ code?: string;
   /** Optional attached JSON preserved when the builder edits a saved function. */ data?: unknown;
   /** Ordered calls to other functions. */ steps?: Step[];
@@ -21,6 +24,7 @@ export interface Saved {
   /** Discoverable contracts from this server version. */ eventCatalog?: EventContract[];
   /** Saved version required for a conditional write. */ revision: number;
   /** Assistant-owned events and callable tools. */ program: Program;
+  /** Whether an API key is set, so http tools can call out. */ apiReady?: boolean;
 }
 /** Authoring metadata shared by the picker, example and isolated test. */
 export interface EventContract {
