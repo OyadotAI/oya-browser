@@ -8,7 +8,7 @@ import { validatePin } from './choices.ts';
 import { during, modelTools, invoke, PROGRAM_LIMIT, EMPTY_PROGRAM } from './program/index.ts';
 import { newsTool, latestStories } from './hackernews.ts';
 import { lookup } from './browser.ts';
-import { REPLY_MS, LOOKUP_MS, TOOL_ROUNDS, TURN_READS, SYNTHESIS_MS, READ_HOPS } from './constants.ts';
+import { REPLY_MS, LOOKUP_MS, TOOL_ROUNDS, TURN_READS, SYNTHESIS_MS, READ_HOPS, REPLY_TOKENS } from './constants.ts';
 import { builderUrls, allowedUrl } from './sources.ts';
 
 /** Private model context may choose a destination only among builder-attached addresses; anything else is ignored. */
@@ -265,6 +265,7 @@ function providerRequest(ctx, llm) {
     model: ctx.model,
     transport: llm.transport,
     signal: ctx.signal,
+    maxTokens: REPLY_TOKENS,
   };
 }
 /**

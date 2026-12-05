@@ -46,6 +46,11 @@ function fake(answers) {
   };
   return { services, calls, charges, pages, requests };
 }
+it('caps every reply call, so a provider never reserves a model’s whole maximum against the account', async () => {
+  const f = fake([{ content: 'Hey!' }]);
+  await respond(key, 'Be brief', [], 'Hi', job, f.services);
+  assert.equal(f.requests[0].maxTokens, 8_192);
+});
 it('answers a greeting directly with the pinned model and no lookup', async () => {
   const f = fake([{ content: 'Hey!' }]);
   assert.equal(await respond(key, 'Be brief', [], 'Hi', job, f.services), 'Hey!');
@@ -462,17 +467,18 @@ it('reads up to three distinct builder venues in one reply', async () => {
   await respond(key, 'Brief', [], 'Yoga in Bath', { ...job, program: venueDirectory }, f.services);
   assert.deepEqual(f.pages.map((p) => p.url).sort(), venues.slice(0, 3));
 });
-it('stops after three tool rounds and answers without tools', async () => {
-  const f = fake([batch(['find', {}]), batch(['find', {}]), batch(['find', {}]), { content: 'Done.' }]);
+it('stops after five tool rounds and answers without tools', async () => {
+  const round = () => batch(['find', {}]);
+  const f = fake([round(), round(), round(), round(), round(), { content: 'Done.' }]);
   assert.equal(
     await respond(key, 'Brief', [], 'Hi', { ...job, program: venueDirectory, browse: false }, f.services),
     'Done.',
   );
-  assert.equal(f.requests.length, 4);
+  assert.equal(f.requests.length, 6);
   assert.equal(f.requests.at(-1).tools, undefined);
 });
 it('shares the function call budget across rounds and drops a batch that would exceed it', async () => {
-  const finds = Array(4).fill(['find', {}]);
+  const finds = Array(6).fill(['find', {}]);
   const f = fake([batch(['find', {}]), batch(...finds), { content: 'From the directory.' }]);
   plainPages(f);
   const reply = await respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, f.services);
@@ -564,7 +570,7 @@ it('gives a repeated read of one page a short note, not the page again, and refu
     .messages.filter((m) => m.role === 'tool')
     .map((m) => m.content);
   assert.equal(results.filter((text) => /Already read above/.test(text)).length, 2);
-  const flood = fake([batch(...Array(11).fill(read))]);
+  const flood = fake([batch(...Array(13).fill(read))]);
   plainPages(flood);
   await assert.rejects(
     respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, flood.services),

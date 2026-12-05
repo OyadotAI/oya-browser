@@ -98,8 +98,19 @@ export const HEADLINE_CHARS = 240;
 export const CATALOG_CONCURRENT = 8;
 /** Project app searches per inbound rate window. */
 export const CATALOG_PER_WINDOW = 90;
-/** Model tool rounds in one reply: search the directory, read venue pages, then one more look before answering. */
-export const TOOL_ROUNDS = 3;
+/**
+ * Model tool rounds in one reply. Five lets one answer to a member's "yes" run a dependent chain through an
+ * assistant's own API (look up the class, record the approval, book, charge) without stopping halfway:
+ * tool results are not kept between messages, so the ids a later step needs exist only within this reply.
+ */
+export const TOOL_ROUNDS = 5;
+/**
+ * The most tokens one assistant model call may produce, reasoning included. A chat reply or a tool call
+ * needs far less, but without a cap a provider such as OpenRouter reserves the model's whole maximum
+ * (65,536 for some) against the account's credit for every call, and refuses all of them once the
+ * balance dips below that, so a contact gets no reply at all.
+ */
+export const REPLY_TOKENS = 8_192;
 /** Distinct public pages one reply may read, enough for the two or three options a contact is offered. */
 export const TURN_READS = 6;
 /** Time kept back from the reply deadline for the model calls inside a read and the final tool-free answer. */
