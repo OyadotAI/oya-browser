@@ -10,6 +10,7 @@ import {
   LEASE_MS,
   RECOVERY_MS,
   enabled,
+  FAILED_TURN_REPLY,
 } from './constants.ts';
 import { pack, unpack, view, resultPayload } from './records.ts';
 import { permits, outbox, notifyDevice, typing, startDevices, stopDevices } from './whatsapp/index.ts';
@@ -109,11 +110,30 @@ async function perform(service, job, answer) {
   const stopTyping = job.interrupted ? undefined : typing(job.turn);
   let reply: string | null = null;
   try {
-    reply = await claimedReply(service, job, answer);
+    reply = await replyOrApology(service, job, answer);
   } finally {
     stopTyping?.();
     await publish(service, job, reply);
   }
+}
+/** The reply, or the apology when an ordinary turn fails; a turn with no apology still fails as before. */
+async function replyOrApology(service, job, answer) {
+  try {
+    return await claimedReply(service, job, answer);
+  } catch (error) {
+    const sorry = apology(job);
+    if (!sorry) throw error;
+    console.error('[assistants] turn failed; the contact was asked to send it again');
+    return sorry;
+  }
+}
+/**
+ * What an ordinary turn that failed (a model or tool error, a timeout) sends instead of silence. The
+ * exchange is then kept like any other, so the contact's message stays in the conversation and the
+ * next reply can still answer it. Private commands and recovered turns keep their old outcome.
+ */
+function apology(job): string | null {
+  return job.interrupted || job.private ? null : FAILED_TURN_REPLY;
 }
 /** Determine receipt privacy before any provider call or recovery can fail. */
 async function claimedReply(service, job, answer) {

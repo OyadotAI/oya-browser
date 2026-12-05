@@ -80,8 +80,9 @@ it('shows the reaction on the test receipt, keeps the marker out of the reply an
     assert.doesNotMatch(JSON.stringify(history), /react:/);
     return '[react:👍]';
   });
-  await assert.rejects(wordless, /Empty assistant reply/);
-  assert.notEqual((await message(project, assistant, next.id)).state, 'completed');
+  await wordless;
+  const failed = await message(project, assistant, next.id);
+  assert.equal(failed.reply, 'Sorry, something went wrong on my side. Could you send that again?');
 });
 
 it('sends no reaction when the builder hook rewrites the reply the reaction was chosen for', async () => {

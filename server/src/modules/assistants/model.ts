@@ -126,7 +126,7 @@ const webOnly = (ctx, msg) =>
  * one call budget and the reply deadline; a batch over budget is dropped and the model answers from what it has.
  */
 async function toolReply(ctx, messages, msg, turn, text) {
-  if (oversized(ctx, msg)) throw Error('Too many assistant tool calls.');
+  if (oversized(ctx, msg)) ({ messages, msg } = await fewerCalls(ctx, messages, msg));
   const run = newRun(ctx, turn, text);
   for (let round = 1; fitsBudget(ctx, run, msg); round++) {
     run.used += builderCalls(ctx, msg);
@@ -134,6 +134,22 @@ async function toolReply(ctx, messages, msg, turn, text) {
     msg = await completion(ctx, messages, round < TOOL_ROUNDS ? ctx.tools : undefined);
   }
   return content(msg?.tool_calls?.length ? await completion(ctx, messages) : msg);
+}
+/** What the model reads for each call in a batch too big to run. */
+const TOO_MANY = JSON.stringify({
+  error: `Too many calls at once. At most ${PROGRAM_LIMIT.calls} per reply: ask for fewer.`,
+});
+/** A tool result refusing one call of an oversized batch. */
+const refused = (call) => ({ role: 'tool', tool_call_id: call.id, content: TOO_MANY });
+/**
+ * A first batch with more calls than a reply allows is not run: each call is answered with how many fit, and the
+ * model gets one chance to ask for fewer (a second oversized batch gets no tools and answers from what it has).
+ * Failing the whole turn left the contact with no reply.
+ */
+async function fewerCalls(ctx, messages, msg) {
+  const next = [...messages, msg, ...msg.tool_calls.map(refused)];
+  const retry = await completion(ctx, next, ctx.tools);
+  return { messages: next, msg: oversized(ctx, retry) ? await completion(ctx, next) : retry };
 }
 /** Per-reply state: pages read, calls used, and the shared news and page-read caches. */
 function newRun(ctx, turn, text) {

@@ -560,7 +560,7 @@ it('sends a plain reply as chat text, not markdown', async () => {
   assert.equal(reply, 'Try *YogaKave: https://www.yogakave.com/* tomorrow.');
 });
 
-it('gives a repeated read of one page a short note, not the page again, and refuses an absurdly large batch', async () => {
+it('gives a repeated read of one page a short note, not the page again, and answers an absurdly large batch with ask-for-fewer, never failing the reply', async () => {
   const read = ['read_public_web', { url: venues[0] }];
   const f = fake([batch(['find', {}], read, read, read), { content: 'Once.' }]);
   plainPages(f);
@@ -570,13 +570,15 @@ it('gives a repeated read of one page a short note, not the page again, and refu
     .messages.filter((m) => m.role === 'tool')
     .map((m) => m.content);
   assert.equal(results.filter((text) => /Already read above/.test(text)).length, 2);
-  const flood = fake([batch(...Array(13).fill(read))]);
+  const flood = fake([batch(...Array(13).fill(read)), batch(...Array(13).fill(read)), { content: 'Fewer, then.' }]);
   plainPages(flood);
-  await assert.rejects(
-    respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, flood.services),
-    /Too many/,
+  assert.equal(
+    await respond(key, 'Brief', [], 'Yoga', { ...job, program: venueDirectory }, flood.services),
+    'Fewer, then.',
   );
   assert.deepEqual(flood.pages, []);
+  assert.match(flood.requests[1].messages.at(-1).content, /Too many calls at once/);
+  assert.equal(flood.requests.at(-1).tools, undefined);
 });
 
 it('pushes a reply that only promises to look into using its tools in the same turn', async () => {

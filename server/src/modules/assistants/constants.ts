@@ -104,6 +104,8 @@ export const CATALOG_PER_WINDOW = 90;
  * tool results are not kept between messages, so the ids a later step needs exist only within this reply.
  */
 export const TOOL_ROUNDS = 5;
+/** What a contact gets when their turn failed, instead of no reply at all. */
+export const FAILED_TURN_REPLY = 'Sorry, something went wrong on my side. Could you send that again?';
 /**
  * The most tokens one assistant model call may produce, reasoning included. A chat reply or a tool call
  * needs far less, but without a cap a provider such as OpenRouter reserves the model's whole maximum
